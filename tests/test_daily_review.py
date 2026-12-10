@@ -25,15 +25,15 @@ def checks():
     out = {}
     got = {total: line(total) for total in (-51, -50, -1, 0, 1, 200, 201)}
     out[f"按今天 RP 合计挑：{got}"] = got == {
-        -51: "卡了", -50: "今天手感欠佳", -1: "今天手感欠佳", 0: "原地踏步，不赚不赔", 1: "今天稳稳上分",
-        200: "今天稳稳上分", 201: "断了"}
+        -51: "卡了", -50: "今天手感欠佳", -1: "今天手感欠佳", 0: "白打", 1: "小赚",
+        200: "小赚", 201: "断了"}
     out["按几局加起来算（−30 −30 = −60：卡了；+150 +80 = +230：断了）"] = line(-30, -30) == "卡了" and line(150, 80) == "断了"
     out["读不到 RP 的局不算，不当 0（−60 和一局读不到：还是卡了）"] = line(-60, None) == "卡了"
     unranked = daily_review.review([game(None, 3), game(None, 12)])
     out[f"今天全是没有 RP 的局：{unranked['line']}，依据里没有 RP"] = (
         unranked["band"] == "unranked" and "RP" not in unranked["basis"] and unranked["basis"] == "2 局 · 最好 #3")
     none = daily_review.review([])
-    out["还没打：今天还没开张，没有依据那一行"] = none["line"] == "今天还没开张" and none["basis"] is None
+    out["还没打：还没开张，没有依据那一行"] = none["line"] == "还没开张" and none["basis"] is None
     basis = daily_review.review([game(-40, 9), game(-25, 4)])["basis"]
     out[f"依据：RP 合计（负号用 −）、几局、最好名次（{basis}）"] = basis == "RP −65 · 2 局 · 最好 #4"
     out["颜色：上分绿、掉分红、其余正常"] = (

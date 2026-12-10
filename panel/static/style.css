@@ -3279,7 +3279,8 @@ button.watch-mate:focus-visible { outline: 2px solid var(--p3-bg); outline-offse
 .day-review-good .day-review-tag { color: var(--good); }
 .day-review-bad .day-review-tag { color: var(--bad); }
 .day-review-mid .day-review-tag { color: var(--text); }
-.day-review-line { margin: 0; font-weight: 600; line-height: 1.5; }
+.day-review > div { min-width: 0; }
+.day-review-line { margin: 0; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .day-review-basis { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 
 /* ---------- 总览页：今日运势（overview.html 的 fortune_pick，fortune.py，2026-12-10）----------

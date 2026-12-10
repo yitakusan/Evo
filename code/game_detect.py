@@ -38,8 +38,9 @@ _kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTR
 _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
 
 
-def processes():
-    """当前所有仍在运行的进程：[(进程号, 名字（小写）), ...]，如 [(4321, "r5apex.exe"), ...]。
+def processes(lower=True):
+    """当前所有仍在运行的进程：[(进程号, 名字（小写）), ...]，如 [(4321, "r5apex.exe"), ...]。lower=False 时名字照原样
+    （"Discord.exe"，录像设置页列自选软件时给玩家看）。
     跳过线程数为 0 的残留进程：游戏退出或崩溃后若有其他程序仍握着句柄，Windows 进程快照里还会留着它（cntThreads=0），
     实际已经不在运行了。"""
     snapshot = _kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -52,7 +53,7 @@ def processes():
         ok = _kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
         while ok:
             if entry.cntThreads > 0:
-                found.append((entry.th32ProcessID, entry.szExeFile.lower()))
+                found.append((entry.th32ProcessID, entry.szExeFile.lower() if lower else entry.szExeFile))
             ok = _kernel32.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         _kernel32.CloseHandle(snapshot)

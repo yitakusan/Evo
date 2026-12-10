@@ -214,6 +214,46 @@ def unit_checks(tmp):
         and chosen.audio_device == "" and junk == ["", "", "", ""])
     out[f"测试麦克风：录选的那个（{mic_of(obs_engine.mic_plan(tmp, '{mic-headset}'))}），没选录默认（{mic_of(obs_engine.mic_plan(tmp))}）"] = (
         mic_of(obs_engine.mic_plan(tmp, "{mic-headset}")) == ["{mic-headset}"] and mic_of(obs_engine.mic_plan(tmp)) == ["default"])
+    # 声音第三档"Apex 和自选软件分轨"（2026-12-10 用户要的）：Apex、麦克风、自选软件各一条，第 1 条混好的，最多 6 条
+    apps = [("Discord", "Discord:Chrome_WidgetWin_1:discord.exe"), ("KOOK", "::kook.exe"),
+            ("cloudmusic", "网易云音乐:OrpheusBrowserHost:cloudmusic.exe"), ("QQMusic", "::qqmusic.exe")]
+    split = obs_engine.make_plan(rules, recorder.Options(audio=True, audio_source="apps", mic=True),
+                                 "obs_nvenc_h264_tex", {**window, "apps": apps}, tmp / "rec")
+    sounds = [(s["kind"], s["name"], s["settings"].get("window"), s["mixers"]) for s in split["sources"] if "mixers" in s]
+    out[f"分轨录：Apex、麦克风、前 3 个软件各一条，第 1 条混好的，一共 6 条（{split['audio_tracks']}，{sounds}）"] = (
+        split["audio_tracks"] == ["mix", "game", "mic", "app:Discord", "app:KOOK", "app:cloudmusic"] and split["tracks"] == 63
+        and split["track_names"] == {1: "混音", 2: "游戏", 3: "麦克风", 4: "Discord", 5: "KOOK", 6: "cloudmusic"}
+        and sounds == [("wasapi_process_output_capture", obs_engine.GAME_AUDIO, window["spec"], 1 | 2),
+                       ("wasapi_input_capture", obs_engine.MIC, None, 1 | 4),
+                       ("wasapi_process_output_capture", "软件声音：Discord", apps[0][1], 1 | 8),
+                       ("wasapi_process_output_capture", "软件声音：KOOK", "::kook.exe", 1 | 16),
+                       ("wasapi_process_output_capture", "软件声音：cloudmusic", apps[2][1], 1 | 32)]
+        and recorder.track_title_args(split["audio_tracks"])[-1] == "handler_name=cloudmusic")
+    only_game = obs_engine.make_plan(rules, recorder.Options(audio=True, audio_source="apps"), "obs_nvenc_h264_tex", window, tmp / "rec")
+    not_split = obs_engine.make_plan(rules, recorder.Options(audio=True, audio_source="game"), "obs_nvenc_h264_tex",
+                                     {**window, "apps": apps}, tmp / "rec")
+    out["分轨录没选软件：和只录 Apex 一样一条；没选分轨录时选过的软件不录"] = (
+        only_game["audio_tracks"] == ["game"] and not_split["audio_tracks"] == ["game"])
+    picked_apps = recorder.options_from({"recording_audio_source": "apps", "recording_audio_apps": [
+        {"exe": "Discord.exe", "name": "Discord"}, {"exe": "discord.exe", "name": "又一个"}, {"exe": "kook.exe"}, "x",
+        {"exe": "..\\a.exe", "name": "坏的"}, {"exe": "yy.exe", "name": "Y\nY"}, {"exe": "qq.exe", "name": "QQ"}]}, rules)
+    out[f"设置里的自选软件：程序名小写、去重，坏的不要，没名字用程序名，名字里不留换行，最多 3 个（{picked_apps.apps}）"] = (
+        picked_apps.audio_source == "apps"
+        and picked_apps.apps == (("discord.exe", "Discord"), ("kook.exe", "kook"), ("yy.exe", "Y Y")))
+    logs = []
+    rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(audio=True, audio_source="apps", apps=(
+        ("discord.exe", "Discord"), ("kook.exe", "KOOK"))), tmp / "rec", log=logs.append, rules=rules, obs_dir=fake)
+    rec.list_processes = lambda: [(11, "discord.exe"), (12, "discord.exe"), (13, "r5apex_dx12.exe")]
+    real_find, real_info = recorder.find_window, obs_engine.window_info
+    try:
+        recorder.find_window = lambda pid: 0x1234 if pid == 12 else None
+        obs_engine.window_info = lambda hwnd: ("Discord: #语音", "Chrome_WidgetWin_1", 800, 600)
+        specs = rec._app_specs(rec.options.apps)
+    finally:
+        recorder.find_window, obs_engine.window_info = real_find, real_info
+    out[f"开录时找自选软件的窗口：找得到写上标题、类名，找不到只写程序名、日志说一句（{specs}，{logs}）"] = (
+        specs == [("Discord", "Discord#3A #22语音:Chrome_WidgetWin_1:discord.exe"), ("KOOK", "::kook.exe")]
+        and len(logs) == 1 and "KOOK" in logs[0] and "Discord" not in logs[0])
     logs = []
     rec = obs_engine.EmbeddedRecording("ffmpeg.exe", recorder.Options(audio=True, mic=True, mic_device="{mic-headset}",
                                                                     mic_device_name="麦克风 (HyperX Cloud III)"),

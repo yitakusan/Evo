@@ -169,7 +169,10 @@
     <div class="rank-empty">{{ '本赛季还没有读到段位。回到大厅，或者' if range_key == 'season' else '还没有段位数据。' }}每局结束后切到经验值页、等数字停下再离开，这里就会显示段位。</div>
     {% endif %}
     <div class="mini-stats">
+      {# 选了"今天"时这一格和"今日 RP"是同一个数：只留"今日 RP"（它每 10 秒自动刷新） #}
+      {% if range_key != 'today' %}
       <div><div class="label">{{ ranges[range_key] }} RP</div><div class="mini num {{ 'rp-good' if range_rp.good else ('rp-bad' if range_rp.good is false else 'rp-none') }}" data-count>{{ range_rp.text }}</div></div>
+      {% endif %}
       <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日 RP</div><div class="mini num {{ 'rp-good' if today.rp.good else ('rp-bad' if today.rp.good is false else 'rp-none') }}" data-count>{{ today.rp.text }}</div></div>
       <div title="从早上 5 点算起，打到凌晨的局仍算前一天"><div class="label">今日局数</div><div class="mini num" data-count>{{ today.games }}</div></div>
     </div>

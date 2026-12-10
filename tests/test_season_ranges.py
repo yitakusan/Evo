@@ -272,9 +272,9 @@ def today_range_checks():
         out["总览页：范围按钮本赛季 / 上赛季 / 近 30 局 / 今天 / 全部，悬停写着从早上 5 点算起"] = (
             re.findall(r'>(本赛季|上赛季|近 30 局|今天|全部)</a>', home)[:5] == ["本赛季", "上赛季", "近 30 局", "今天", "全部"]
             and 'href="/?range=today"' in home and "11/04 早上 5 点起" in home)
-        out[f"今天：只算 11-04 晚上和凌晨 01:00 那 2 局（{stat(today, '统计局数')}），打到凌晨的局仍算这一天"] = (
+        out[f"今天：只算 11-04 晚上和凌晨 01:00 那 2 局（{stat(today, '统计局数')}），打到凌晨的局仍算这一天；段位卡片只写\"今日 RP\"，不重复写\"今天 RP\""] = (
             stat(today, "统计局数") == "2" and recent_count(today) == 2 and on(today) == ["今天"]
-            and "今天 RP" in today and "+163" in today)
+            and "今天 RP" not in today and "今日 RP" in today and "+163" in today)
         out["今天：段位卡片是现在的段位；走势图两头写时间（不写\"N 局前\"）；\"查看全部\"去战绩页的本赛季"] = (
             "当前段位" in today and "黄金 IV" in today and "<polyline" in today and "21:00" in today and "01:00" in today
             and "局前" not in today and 'href="/matches">查看全部' in today)

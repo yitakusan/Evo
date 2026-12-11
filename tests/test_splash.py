@@ -155,12 +155,16 @@ def draw_checks():
         sc_minimize = 0xF020
         disabled_or_grayed = 0x0003  # GetMenuState 找不到命令会返回全 1，也会落在这里
         result["可以最小化"] = bool(menu) and not (user32.GetMenuState(menu, sc_minimize, 0) & disabled_or_grayed)
+        sc_size = 0xF000  # 拖四边的细条走的就是这个命令，灰掉了就改不了大小
+        result["可以改大小"] = bool(menu) and not (user32.GetMenuState(menu, sc_size, 0) & disabled_or_grayed)
         hwnd, win = wintypes.HWND(form.Handle.ToInt64()), app_window._user32
         form.UpdateStyles()  # WinForms 把样式整体写回去
         style = win.GetWindowLongPtrW(hwnd, app_window.GWL_STYLE)
         result["冲不掉"] = style & app_window.NATIVE_STYLE == app_window.NATIVE_STYLE
-        win.SetWindowLongPtrW(hwnd, -20, win.GetWindowLongPtrW(hwnd, -20))  # 扩展样式原样写一遍：不能跟着加
-        result["扩展样式不动"] = not win.GetWindowLongPtrW(hwnd, -20) & app_window.NATIVE_STYLE
+        ex_style = win.GetWindowLongPtrW(hwnd, -20)
+        win.SetWindowLongPtrW(hwnd, -20, ex_style)  # 扩展样式原样写一遍：不能跟着加
+        # 比前后是否一样，不看有没有 NATIVE_STYLE 的位：WS_THICKFRAME 和扩展样式的 WS_EX_APPWINDOW 数值相同
+        result["扩展样式不动"] = win.GetWindowLongPtrW(hwnd, -20) == ex_style
         sp = splash.Splash(form, "dark")
         sp.scale = 1.0  # 不管这台电脑的缩放，按 100% 画
         result["盖上了"] = form.Controls.Count == 1 and form.Controls[0].Equals(sp.box)  # pythonnet 每次包一层新的，不能用 is
@@ -206,6 +210,7 @@ def draw_checks():
     p, c = result["px"], splash.THEMES["dark"]
     return {
         "无边框窗口显示前已有可用的系统最小化命令": result["可以最小化"],
+        "补了系统菜单以后，拖四边改大小的命令也可用": result["可以改大小"],
         "WinForms 把样式整体写回去（UpdateStyles）也冲不掉": result["冲不掉"],
         "别人改扩展样式时不插手": result["扩展样式不动"],
         "盖在窗口上（拿掉以前是窗口里唯一的控件）": result["盖上了"],

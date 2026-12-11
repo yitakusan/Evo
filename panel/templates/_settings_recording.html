@@ -291,6 +291,33 @@
       </select>
     </div>
     {% endif %}
+    {# 多音轨（2026-12-10 用户要的，12-11 改成声音下面单独一个勾）：勾上才展开软件列表（Windows 里开过声音的软件，
+       obs_engine.audio_apps），不勾时收起来、设置页简洁；和画质一起保存；软件勾满 MAX_APPS 个以后别的变灰 #}
+    {% if rec.apps_shown %}
+    <div class="setting rec-hl-pick" id="rec-apps-row" data-max="{{ rec.apps_max }}">
+      <input type="hidden" name="apps_shown" value="1">
+      <div class="rec-hl-chips">
+        <label class="rec-hl-chip rec-mode-chip">
+          <input type="checkbox" name="split_apps" value="1" id="rec-split" aria-controls="rec-apps-pick"
+                 aria-expanded="{{ 'true' if rec.current.split_apps else 'false' }}" {{ 'checked' if rec.current.split_apps }}>
+          <span>{{ rec.split_name }}</span>
+        </label>
+      </div>
+      <div id="rec-apps-pick" role="group" aria-label="多音轨录哪些软件" aria-describedby="rec-apps-hint" {{ 'hidden' if not rec.current.split_apps }}>
+        <div class="setting-desc rec-apps-hint" id="rec-apps-hint">{{ rec.apps_hint if rec.apps else rec.apps_empty }}</div>
+        {% if rec.apps %}
+        <div class="rec-hl-chips">
+          {% for one in rec.apps %}
+          <label class="rec-hl-chip rec-mode-chip">
+            <input type="checkbox" name="audio_apps" value="{{ one.value }}" {{ 'checked' if one.on }}>
+            <span>{{ one.name }}</span>
+          </label>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
     <div class="setting">
       <div class="setting-text">
         <div class="setting-desc" id="rec-estimate" aria-live="polite">{{ rec.estimate or '' }}</div>
@@ -537,6 +564,20 @@
       var table = JSON.parse(form.dataset.estimates || "{}"), out = document.getElementById("rec-estimate");
       var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
       var deviceRow = document.getElementById("rec-device-row");  // 录哪个播放设备：只在"电脑上所有的声音"时显示
+      var appsRow = document.getElementById("rec-apps-row");  // 多音轨：勾上才展开软件列表
+      var split = document.getElementById("rec-split"), appsPick = document.getElementById("rec-apps-pick");
+      // 展开、收起软件列表；勾满最多几个以后，没勾的变灰（服务器那边也查）
+      function limitApps() {
+        if (!appsRow) return;
+        if (split && appsPick) {
+          appsPick.hidden = !split.checked;
+          split.setAttribute("aria-expanded", split.checked ? "true" : "false");
+        }
+        var boxes = appsRow.querySelectorAll('input[name="audio_apps"]'), max = Number(appsRow.dataset.max) || 3, on = 0;
+        Array.prototype.forEach.call(boxes, function (b) { if (b.checked) on++; });
+        Array.prototype.forEach.call(boxes, function (b) { b.disabled = !b.checked && on >= max; });
+      }
+      limitApps();
       var av1Note = document.getElementById("rec-codec-av1-note");  // "AV1 发不了微信、QQ"那句：只在选着 AV1 时显示
       form.addEventListener("change", function () {
         var f = form.elements, custom = f.quality.value === "custom";
@@ -544,6 +585,7 @@
         Array.prototype.forEach.call(f.quality.options, function (o) { if (names[o.value]) o.textContent = names[o.value]; });
         if (kbpsRow) kbpsRow.hidden = !custom;
         if (deviceRow && f.audio_source) deviceRow.hidden = f.audio_source.value !== "system";
+        limitApps();
         if (av1Note && f.codec) av1Note.hidden = f.codec.value !== "av1";
         var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;

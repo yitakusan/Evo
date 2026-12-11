@@ -133,9 +133,17 @@ class Options:
     # 设备 ID（obs_engine.microphones），"" = Windows 默认；名字写日志用
     mic_device: str = ""
     mic_device_name: str = ""
+    # 多音轨（2026-12-10 用户要的，12-11 改成单独一个勾）：勾上时自选的几个软件各录一条音轨（默认不勾）
+    split_apps: bool = False
+    # 多音轨录哪几个软件：((程序名（小写，如 "discord.exe"）, 显示的名字（"Discord"，音轨也叫这个）), …)，最多 MAX_APPS 个
+    apps: tuple = ()
 
 
 AUDIO_SOURCES = ("game", "system")
+SPLIT_KEY = "recording_audio_split"  # 多音轨勾没勾（True / 没有）
+APPS_KEY = "recording_audio_apps"  # [{"exe": "discord.exe", "name": "Discord"}, …]（2026-12-10）
+# 最多自选几个软件：OBS 一个录像最多 6 条音轨 = 混音 + Apex + 麦克风 + 3 个软件
+MAX_APPS = 3
 # 从哪里开始录（设置页，2026-12-01 用户要的）：drop = 跳伞时（默认）：认出左下角你的传奇才开录，不录选传奇那一段；
 # select = 选传奇时：看到开局画面就开录（以前一直是这样）。记录程序（match_recording）照这个开录，设置页（panel_recordings）显示、保存
 START_KEY = "recording_start"
@@ -164,6 +172,14 @@ def wanted_modes(settings):
 
 MIC_VOLUME = (0, 200, 5)  # 麦克风音量滑块：最小、最大、一格（%）
 TRACK_TITLES = {"mix": "混音", "game": "游戏", "system": "电脑上所有的声音", "mic": "麦克风"}  # MP4 里每条音轨的名字
+APP_TRACK = "app:"  # 自选软件那几条音轨在 .json 里写成 "app:Discord"，名字就是冒号后面的
+
+
+def track_title(track):
+    """.json 里一条音轨（"mix"、"game"、"app:Discord"……）在 MP4 里、日志里叫什么。"""
+    if isinstance(track, str) and track.startswith(APP_TRACK):
+        return track[len(APP_TRACK):]
+    return TRACK_TITLES.get(track, track)
 
 
 def track_title_args(tracks):
@@ -171,7 +187,7 @@ def track_title_args(tracks):
     title 在 MP4 里是 name；有的播放器显示 handler_name，两个都写。剪高光（highlights.py）时照抄整局的。"""
     args = []
     for i, title in enumerate(tracks or []):
-        name = TRACK_TITLES.get(title, title)
+        name = track_title(title)
         args += [f"-metadata:s:a:{i}", f"title={name}", f"-metadata:s:a:{i}", f"handler_name={name}"]
     return args
 
@@ -186,6 +202,22 @@ def device_choice(settings, key=AUDIO_DEVICE_KEY):
     if isinstance(value, dict) and isinstance(value.get("id"), str) and value["id"]:
         return value["id"], str(value.get("name") or "")
     return "", ""
+
+
+def app_choice(settings):
+    """设置里选的自选软件 ((程序名, 名字), …)：只认 "xxx.exe" 这样的程序名（小写、去重），最多 MAX_APPS 个；不对的不算。"""
+    value = settings.get(APPS_KEY)
+    out, seen = [], set()
+    for one in value if isinstance(value, list) else []:
+        if not isinstance(one, dict) or not isinstance(one.get("exe"), str):
+            continue
+        exe = one["exe"].strip().lower()
+        if not exe.endswith(".exe") or len(exe) <= 4 or any(c in exe for c in '\\/:*?"<>|') or exe in seen:
+            continue
+        seen.add(exe)
+        name = one.get("name") if isinstance(one.get("name"), str) and one.get("name").strip() else exe[:-4]
+        out.append((exe, " ".join(name.split())[:40]))  # 名字写进 OBS 的设置文件（一行一项），不能带换行
+    return tuple(out[:MAX_APPS])
 
 
 def options_from(settings, rules=None):
@@ -211,7 +243,8 @@ def options_from(settings, rules=None):
                    audio_device=device_choice(settings)[0], audio_device_name=device_choice(settings)[1],
                    mic=settings.get("recording_mic") is True,
                    mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int),
-                   mic_device=mic_device, mic_device_name=mic_device_name)
+                   mic_device=mic_device, mic_device_name=mic_device_name,
+                   split_apps=settings.get(SPLIT_KEY) is True, apps=app_choice(settings))
 
 
 _user32 = ctypes.WinDLL("user32")

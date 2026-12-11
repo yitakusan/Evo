@@ -50,6 +50,8 @@ DIR_ENV = "EVO_OBS_DIR"  # 精简版 OBS 的文件夹（不设时找 Evo\obs、d
 PROFILE = COLLECTION = "Evo"
 TEMP_DIR_NAME = "_recording_obs"  # OBS 录的时候文件放在录像文件夹里的这个子文件夹（转成 MP4 以后删掉）
 VIDEO, FALLBACK, GAME_AUDIO, MIC = "游戏画面", "整个屏幕", "游戏声音", "麦克风"  # OBS 里源的名字（日志里看得到）
+APP_AUDIO = "软件声音"  # 声音选"分轨录"时自选软件的源叫"软件声音：Discord"
+OBS_EXE = "obs64.exe"
 START_SECONDS = 20  # 启动 OBS 到开始录最多等多久
 STOP_SECONDS = 30  # 让 OBS 停下、写完文件最多等多久
 STATUS_SECONDS = 5  # 对局中多久问一次 OBS 还在不在录
@@ -88,7 +90,7 @@ VENDOR_FAMILY = {0x10DE: "nvenc", 0x1002: "amf", 0x8086: "qsv"}
 NO_NETWORK_PROXY = "http://127.0.0.1:9"
 PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
 NORMAL_PRIORITY_CLASS, CREATE_NEW_PROCESS_GROUP = 0x20, 0x200  # 内置 OBS 用"正常"：降到"低于正常"本机实测过不行（launch）
-TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样）
+TRACK_NAMES = recorder.TRACK_TITLES  # 每条音轨的名字（和 Evo 自己录的一样；自选软件的用 recorder.track_title）
 
 _user32 = ctypes.windll.user32
 
@@ -630,6 +632,90 @@ def _device_name(ole32, device):
         _release(store)
 
 
+def audio_apps(skip_pids=()):
+    """在 Windows 里开过声音的软件（录像设置页"分轨录"列给玩家勾，2026-12-10）：[{"exe": 程序名（小写）, "name": 显示的名字
+    （程序名去掉 .exe，照原来的大小写）, "playing": 现在是不是正在放声音}]，正在放的排前面。
+    只读 Windows 的音频会话列表（每个播放设备的 IAudioSessionManager2，和音量合成器看到的一样）拿进程号，程序名从进程列表里找，
+    不打开那些进程（原则 1）。Apex、Windows 系统声音、Evo 自己、内置 OBS、skip_pids 里的不列。只在本机用，不进匿名统计。出错返回 []。"""
+    import game_detect
+    sessions = _audio_session_pids()
+    if not sessions:
+        return []
+    names = dict(game_detect.processes(lower=False))
+    skip = {0, os.getpid(), *skip_pids}
+    hide = {*game_detect.GAME_PROCESSES, OBS_EXE.lower(), "audiodg.exe"}
+    found = {}
+    for pid, playing in sessions.items():
+        exe = names.get(pid)
+        if pid in skip or not exe or exe.lower() in hide or not exe.lower().endswith(".exe"):
+            continue
+        one = found.setdefault(exe.lower(), {"exe": exe.lower(), "name": exe[:-4], "playing": False})
+        one["playing"] = one["playing"] or playing
+    return sorted(found.values(), key=lambda a: (not a["playing"], a["name"].lower()))
+
+
+def _audio_session_pids():
+    """{进程号: 现在是不是正在放声音} —— 所有正在用的播放设备上的音频会话。"""
+    ole32 = ctypes.WinDLL("ole32")
+    hr = ole32.CoInitializeEx(None, 2)
+    out, enum, found = {}, ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        if ole32.CoCreateInstance(ctypes.byref(_guid("BCDE0395-E52F-467C-8E3D-C4579291692E")), None, 1,  # MMDeviceEnumerator
+                                  ctypes.byref(_guid("A95664D2-9614-4F35-A746-DE8DB63617E6")), ctypes.byref(enum)) != 0:
+            return out
+        _com(enum, 3, 0, 1, ctypes.byref(found), argtypes=(ctypes.c_int, wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
+        count = wt.UINT()
+        _com(found, 3, ctypes.byref(count), argtypes=(ctypes.POINTER(wt.UINT),))
+        for i in range(count.value):
+            device = ctypes.c_void_p()
+            try:
+                _com(found, 4, i, ctypes.byref(device), argtypes=(wt.UINT, ctypes.POINTER(ctypes.c_void_p)))
+                _device_sessions(device, out)
+            except OSError:
+                pass
+            finally:
+                _release(device)
+    except OSError:
+        pass
+    finally:
+        _release(found)
+        _release(enum)
+        if hr in (0, 1):
+            ole32.CoUninitialize()
+    return out
+
+
+def _device_sessions(device, out):
+    """一个播放设备上的音频会话记进 out（{进程号: 正在放}）。虚表位置见 Windows SDK 的 audiopolicy.h。"""
+    manager, sessions = ctypes.c_void_p(), ctypes.c_void_p()
+    try:  # IMMDevice::Activate(IID_IAudioSessionManager2, CLSCTX_ALL)
+        _com(device, 3, ctypes.byref(_guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F")), 23, None, ctypes.byref(manager),
+             argtypes=(ctypes.c_void_p, wt.DWORD, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)))
+        _com(manager, 5, ctypes.byref(sessions), argtypes=(ctypes.POINTER(ctypes.c_void_p),))  # GetSessionEnumerator
+        count = ctypes.c_int()
+        _com(sessions, 3, ctypes.byref(count), argtypes=(ctypes.POINTER(ctypes.c_int),))
+        for i in range(count.value):
+            control, control2 = ctypes.c_void_p(), ctypes.c_void_p()
+            try:
+                _com(sessions, 4, i, ctypes.byref(control), argtypes=(ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)))
+                _com(control, 0, ctypes.byref(_guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D")), ctypes.byref(control2),
+                     argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)))  # QueryInterface → IAudioSessionControl2
+                pid, state = wt.DWORD(), ctypes.c_int()
+                _com(control2, 14, ctypes.byref(pid), argtypes=(ctypes.POINTER(wt.DWORD),))  # GetProcessId
+                _com(control, 3, ctypes.byref(state), argtypes=(ctypes.POINTER(ctypes.c_int),))  # GetState：1 = 正在放
+                out[pid.value] = out.get(pid.value, False) or state.value == 1
+            except OSError:
+                pass
+            finally:
+                _release(control2)
+                _release(control)
+    except OSError:
+        pass
+    finally:
+        _release(sessions)
+        _release(manager)
+
+
 def monitor_of(hwnd=None):
     """窗口在哪块显示器上（HMONITOR）；hwnd 是 None 时是主显示器。"""
     if hwnd:
@@ -997,6 +1083,9 @@ RecUseRescale=false
 Track1Bitrate=160
 Track2Bitrate=160
 Track3Bitrate=160
+Track4Bitrate=160
+Track5Bitrate=160
+Track6Bitrate=160
 {names}""", encoding="utf-8")
     (profile / "recordEncoder.json").write_text(json.dumps(plan["encoder_settings"]), encoding="utf-8")
     sources, items = [], []
@@ -1058,15 +1147,22 @@ def make_plan(rules, options, encoder, capture, rec_dir):
                               "settings": {"window": capture["spec"], "priority": 2}})
     mic = {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": options.mic_device or "default"},  # 选的麦克风（反馈版 #19）
            "volume": options.mic_volume / 100} if options.audio and options.mic else None
-    tracks, names = [], {}
-    if sound and mic:  # 第 1 条混好的，后面原声各一条（和 Evo 自己录一样）
-        tracks = ["mix", sound[0], "mic"]
-        sources += [{**sound[1], "mixers": 1 | 2}, {**mic, "mixers": 1 | 4}]
-    elif sound or mic:
-        one = sound or ("mic", mic)
-        tracks = [one[0]]
-        sources.append({**one[1], "mixers": 1})
-    names = {i: TRACK_NAMES.get(t, t) for i, t in enumerate(tracks, 1)}
+    parts = [p for p in (sound, ("mic", mic) if mic else None) if p]
+    # 多音轨（2026-12-10）：自选软件各一条。录电脑上所有的声音时它们本来就在里面，不再混进第 1 条（不然声音大一倍）
+    in_mix = not (sound and sound[0] == "system")
+    if options.audio and options.split_apps and rules.get("audio", True):
+        for name, spec in (capture.get("apps") or [])[:recorder.MAX_APPS]:
+            parts.append((recorder.APP_TRACK + name, {"kind": "wasapi_process_output_capture", "name": f"{APP_AUDIO}：{name}",
+                                                      "settings": {"window": spec, "priority": 2}}))
+    tracks = []
+    if len(parts) > 1:  # 第 1 条混好的，后面原声各一条（和 Evo 自己录一样）；OBS 最多 6 条
+        tracks = ["mix", *[t for t, _ in parts]]
+        sources += [{**src, "mixers": (1 if in_mix or not t.startswith(recorder.APP_TRACK) else 0) | (1 << i)}
+                    for i, (t, src) in enumerate(parts, 1)]
+    elif parts:
+        tracks = [parts[0][0]]
+        sources.append({**parts[0][1], "mixers": 1})
+    names = {i: recorder.track_title(t) for i, t in enumerate(tracks, 1)}
     return {"canvas": canvas, "output": canvas, "fps": options.fps, "encoder": encoder, "adapter": capture.get("adapter"),
             "encoder_settings": encoder_settings(rules, encoder, bps / 1000, quality=options.quality), "rec_dir": rec_dir,
             "tracks": (1 << max(1, len(tracks))) - 1, "track_names": names, "sources": sources,
@@ -1276,6 +1372,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self.capture_mode = None
         self.rec_dir = self.out_dir / TEMP_DIR_NAME
         self.find_pid_name = find_pid_name or _process_name
+        self.list_processes = _processes  # 测试时换掉（进程列表，找自选软件的窗口用）
         self.calm, self.calmed = None, {}  # 看着内置 OBS 别闪任务栏、别抢前台的线程和它的结果（calm_obs_windows）
         self.focus_said = 0  # 控制插件说的前台被拿走的次数，日志里已经说到第几次（_note_focus）
         self.gpu = None  # OBS 用的显卡（它日志里的 "Loading up D3D11 on adapter …"）
@@ -1292,6 +1389,8 @@ class EmbeddedRecording(obs_control.ObsRecording):
         capture = self._capture(apex_pid)  # 先定抓哪里：OBS 用哪块显卡跟着它，核显的编码器只给用那块核显的 OBS（fits）
         self._choose(found, capture)
         self._check_device(opts)
+        if opts.audio and opts.split_apps and opts.apps:
+            capture["apps"] = self._app_specs(opts.apps)
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         self.plan = make_plan(self.rules, opts, self.encoder, capture, self.rec_dir)
         self.capture_mode = capture["mode"]
@@ -1407,6 +1506,23 @@ class EmbeddedRecording(obs_control.ObsRecording):
                          "这一局录 Windows 默认的麦克风")
                 opts.mic_device = opts.mic_device_name = ""
 
+    def _app_specs(self, apps):
+        """声音选"分轨录"时自选的软件 → [(名字, OBS 认窗口的写法)]。开录时找得到它的窗口就写上标题、类名，找不到
+        （没开、关到托盘）就只写程序名、日志里说一句：OBS 按程序名认窗口，窗口出来以后才录得到。"""
+        out, missing = [], []
+        procs = self.list_processes()
+        for exe, name in apps:
+            hwnd = next((h for h in (recorder.find_window(pid) for pid, n in procs if n == exe) if h), None)
+            if hwnd:
+                title, cls, *_ = window_info(hwnd)
+                out.append((name, window_spec(title, cls, exe)))
+            else:
+                out.append((name, window_spec("", "", exe)))
+                missing.append(name)
+        if missing:
+            self.log(f"录像：现在找不到 {'、'.join(missing)} 的窗口（没打开，或者关到了托盘），它的窗口出来以后才录得到声音")
+        return out
+
     def _ask(self, command, timeout=2.0):
         return pipe_request(self.pipe, command, timeout)
 
@@ -1497,7 +1613,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         o = self.options
         device = {"system": f"（{o.audio_device_name or o.audio_device}）" if o.audio_device else "",
                   "mic": f"（{o.mic_device_name or o.mic_device}）" if o.mic_device else ""}  # 选了设备时写上是哪个
-        sounds = "和".join(TRACK_NAMES.get(t, t) + device.get(t, "") for t in self.plan["audio_tracks"] if t != "mix")
+        sounds = "和".join(recorder.track_title(t) + device.get(t, "") for t in self.plan["audio_tracks"] if t != "mix")
         gpu = f"显卡 {self.gpu}，" if self.gpu else ""
         return (f"录像：开始（内置 OBS {self.version}，{where}，{self.size[0]}×{self.size[1]} {fps:g} 帧，{self.encoder}，{gpu}"
                 f"{self.plan['bitrate'] / 1e6:.0f} Mbps，{f'B 帧 {bf}' if bf else '不开 B 帧'}{'，录' + sounds if sounds else ''}）")
@@ -1714,6 +1830,11 @@ def recover_leftovers(ffmpeg, out_dir, log=print, before=None):
         log(f"录像：上次没录完的拼好了 {out}（{duration:.0f} 秒）")
         done.append(out)
     return done
+
+
+def _processes():
+    import game_detect
+    return game_detect.processes()
 
 
 def _process_name(pid):

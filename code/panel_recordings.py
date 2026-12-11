@@ -133,11 +133,17 @@ QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐�
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
 AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
+# 多音轨（2026-12-10 用户要的，12-11 用户改成声音下面单独一个勾、不勾时软件列表收起来）
+SPLIT_NAME = "多音轨：自选软件各录一条音轨"
+APPS_HINT = (f"最多选 {recorder.MAX_APPS} 个。每个软件单独一条音轨，剪辑时能分开调，第 1 条照旧是混在一起的；"
+             "软件要开着窗口才录得到（关到托盘的可能录不到）")
+APPS_EMPTY = "现在没有开过声音的软件：先打开语音软件、音乐软件，放一下声音再回到这一页"
 SOURCE_NAMES = {"window": "只录 Apex 的窗口", "desktop": "录整个屏幕"}  # 录制画面（说法对齐识别的"截屏方式"）
 # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的）：下面那句是用户改定的说法
 DEVICE_HINT = "建议选择和你的游戏、语音软件一样的输出设备"
 PLAYBACK_DEVICES = None  # 测试用：换掉列播放设备（默认 obs_engine.playback_devices）
 MICROPHONES = None  # 测试用：换掉列麦克风（默认 obs_engine.microphones）
+AUDIO_APPS = None  # 测试用：换掉列开过声音的软件（默认 obs_engine.audio_apps）
 MIC_TEST_SECONDS = 5  # 测试麦克风录几秒（2026-11-21 用户要的，像 Zoom 那样：录一段、按滑块的音量放给自己听）
 MIC_TEST_DIR = Path(tempfile.gettempdir())  # 测试录音只放临时文件夹：每次一个新文件（上一段可能还被播放占着，Windows 删不掉），
 # 旧的能删就删，面板关掉时再删一遍
@@ -1219,7 +1225,8 @@ def current_options(rules=None):
     """设置里现在的画质（和开录时一样按 recorder.options_from：没设过的、配置里已经没有的那一档用默认）。"""
     opts = recorder.options_from(app_settings.load(), rules)
     return {"source": opts.source, "size": opts.size, "fps": opts.fps, "quality": opts.quality, "kbps": opts.kbps,
-            "codec": opts.codec, "audio_source": opts.audio_source, "mic": opts.mic, "mic_volume": opts.mic_volume}
+            "codec": opts.codec, "audio_source": opts.audio_source, "mic": opts.mic, "mic_volume": opts.mic_volume,
+            "split_apps": opts.split_apps, "apps": [exe for exe, _ in opts.apps]}
 
 
 def limit_gb():
@@ -1385,6 +1392,10 @@ def settings_view():
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
         "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
         "mics": mic_options(settings) if enabled and strategy == "evo" else [],  # 录哪个麦克风（反馈版 #19）
+        # 多音轨勾没勾、勾哪几个软件（2026-12-10）
+        "apps_shown": enabled and strategy == "evo",
+        "apps": app_options(settings) if enabled and strategy == "evo" else [],
+        "apps_max": recorder.MAX_APPS, "apps_hint": APPS_HINT, "apps_empty": APPS_EMPTY, "split_name": SPLIT_NAME,
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
@@ -1410,6 +1421,24 @@ def device_options(settings, found=None):
     选过的设备现在没连着时也列出来（写"没连着"），免得玩家以为设置丢了。[{"value": 设备 ID 或 "", "name", "selected"}]。"""
     found = _playback_devices() if found is None else found
     return _device_list(found, *recorder.device_choice(settings))
+
+
+def _audio_apps():
+    try:
+        return (AUDIO_APPS or obs_engine.audio_apps)()
+    except Exception:  # noqa: BLE001  列不出来不影响设置页别的
+        return []
+
+
+def app_options(settings, found=None):
+    """设置页"分轨录"的软件勾选（2026-12-10）：Windows 里开过声音的软件（正在放的排前面），选过的现在没开着也列出来
+    （写"现在没开着"）、照样勾着。[{"value": 程序名, "name", "on"}]。"""
+    found = _audio_apps() if found is None else found
+    chosen = dict(recorder.app_choice(settings))
+    out = [{"value": a["exe"], "name": a["name"], "on": a["exe"] in chosen} for a in found]
+    out += [{"value": exe, "name": f"{name}（现在没开着）", "on": True}
+            for exe, name in chosen.items() if not any(a["exe"] == exe for a in found)]
+    return out
 
 
 def mic_options(settings, found=None):
@@ -1617,9 +1646,24 @@ def save_quality():
         names = {o["value"]: o["name"] for o in device_options(app_settings.load())}
         if device not in names:
             return _done("quality", "没保存：这个播放设备现在没有了，刷新一下页面再选", error=True)
+    apps = split = None
+    if form.get("apps_shown"):  # 多音轨勾没勾、勾了哪几个软件（2026-12-10）：只认列出来的（或原来选的、现在没开着的），最多 MAX_APPS 个
+        split = form.get("split_apps") == "1"
+        picked = list(dict.fromkeys(form.getlist("audio_apps")))
+        if len(picked) > recorder.MAX_APPS:
+            return _done("quality", f"没保存：最多选 {recorder.MAX_APPS} 个软件", error=True)
+        listed = _audio_apps()
+        names = {a["exe"]: a["name"] for a in listed}
+        names.update({exe: name for exe, name in recorder.app_choice(app_settings.load()) if exe not in names})
+        if any(exe not in names for exe in picked):
+            return _done("quality", "没保存：这个软件现在找不到了，刷新一下页面再选", error=True)
+        apps = [{"exe": exe, "name": names[exe]} for exe in picked]
     for key, value in (("recording_size", size), ("recording_fps", fps), ("recording_quality", quality),
                        ("recording_codec", codec), ("recording_audio_source", audio_source)):
         app_settings.set_value(key, value)
+    if apps is not None:
+        app_settings.set_value(recorder.SPLIT_KEY, True if split else None)
+        app_settings.set_value(recorder.APPS_KEY, apps or None)
     if device is not None and device != recorder.device_choice(app_settings.load())[0]:
         found = {d["id"]: d["name"] for d in _playback_devices()}
         app_settings.set_value(recorder.AUDIO_DEVICE_KEY, {"id": device, "name": found.get(device, "")} if device else None)

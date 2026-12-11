@@ -39,8 +39,9 @@ HIT = {"caption": 2, "left": 10, "right": 11, "top": 12, "topleft": 13, "toprigh
 GWL_STYLE = -16
 WS_CAPTION = 0x00C00000  # 有它 Windows 才放最小化 / 还原的动画
 WS_SYSMENU = 0x00080000  # Windows 要求最小化标记和系统菜单样式一起设置
+WS_THICKFRAME = 0x00040000  # 有系统菜单时 Windows 按它决定「大小」命令能不能用：没有它拖四边改不了大小
 WS_MINIMIZEBOX = 0x00020000
-NATIVE_STYLE = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+NATIVE_STYLE = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX
 WM_STYLECHANGING = 0x007C
 WM_NCDESTROY = 0x0082
 WM_NCCALCSIZE = 0x0083
@@ -335,6 +336,7 @@ def _frame_proc(hwnd, msg, wparam, lparam, _id, _data):
 def _native_frame(form):
     """点任务栏上的 Evo 图标能把窗口缩下去、再点放回来，带 Windows 自己的动画（反馈版 #61）。在窗口线程里调。
     WS_CAPTION 让 Windows 播放最小化和还原动画，WS_SYSMENU 和 WS_MINIMIZEBOX 一起提供系统最小化命令。
+    有了 WS_SYSMENU，Windows 会照系统菜单判断能不能改大小，所以还要 WS_THICKFRAME，不然拖四边的细条没反应（0.8.6）。
     _frame_proc 让这些样式的标题栏和边框不占地方，Evo 继续使用自己的标题栏。
     窗体换状态时可能重算样式，最大化、视频全屏以后再调一次（已经有了就不动）。"""
     hwnd = wintypes.HWND(form.Handle.ToInt64())

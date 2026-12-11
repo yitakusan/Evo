@@ -107,9 +107,10 @@ SIZE_NAMES = {"native": "原画面", "1080p": "1080p（推荐）", "720p": "720p
 QUALITY_NAMES = {"best": "很高", "high": "高", "standard": "标准（推荐）", "small": "省空间", recorder.CUSTOM: "自定义"}
 CODEC_NAMES = {"h264": "H.264", "av1": "AV1"}
 CODEC_NEEDS = {"av1": "（要 RTX 40、RX 7000、Intel Arc 及以后的显卡）"}  # 显卡编不了时写在原因后面
-# 2026-11-21 用户定的两档；2026-12-10 用户要的第三档：Apex、自选的几个软件各录一条音轨
-AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音", "apps": "Apex 和自选软件分轨"}
-APPS_HINT = (f"最多选 {recorder.MAX_APPS} 个。Apex、麦克风、每个软件各录一条音轨，第 1 条是混在一起的；"
+AUDIO_SOURCE_NAMES = {"game": "只录 Apex 的声音", "system": "电脑上所有的声音"}  # 2026-11-21 用户定的两档
+# 多音轨（2026-12-10 用户要的，12-11 用户改成声音下面单独一个勾、不勾时软件列表收起来）
+SPLIT_NAME = "多音轨：自选软件各录一条音轨"
+APPS_HINT = (f"最多选 {recorder.MAX_APPS} 个。每个软件单独一条音轨，剪辑时能分开调，第 1 条照旧是混在一起的；"
              "软件要开着窗口才录得到（关到托盘的可能录不到）")
 APPS_EMPTY = "现在没有开过声音的软件：先打开语音软件、音乐软件，放一下声音再回到这一页"
 SOURCE_NAMES = {"window": "只录 Apex 的窗口", "desktop": "录整个屏幕"}  # 录制画面（说法对齐识别的"截屏方式"）
@@ -754,7 +755,7 @@ def current_options(rules=None):
     opts = recorder.options_from(app_settings.load(), rules)
     return {"source": opts.source, "size": opts.size, "fps": opts.fps, "quality": opts.quality, "kbps": opts.kbps,
             "codec": opts.codec, "audio_source": opts.audio_source, "mic": opts.mic, "mic_volume": opts.mic_volume,
-            "apps": [exe for exe, _ in opts.apps]}
+            "split_apps": opts.split_apps, "apps": [exe for exe, _ in opts.apps]}
 
 
 def limit_gb():
@@ -918,10 +919,10 @@ def settings_view():
         "audio_sources": [{"value": k, "name": AUDIO_SOURCE_NAMES.get(k, k)} for k in recorder.AUDIO_SOURCES],
         "devices": device_options(settings) if enabled and strategy == "evo" else [], "device_hint": DEVICE_HINT,
         "mics": mic_options(settings) if enabled and strategy == "evo" else [],  # 录哪个麦克风（反馈版 #19）
-        # 声音选"Apex 和自选软件分轨"时勾哪几个软件（2026-12-10）
+        # 多音轨勾没勾、勾哪几个软件（2026-12-10）
         "apps_shown": enabled and strategy == "evo",
         "apps": app_options(settings) if enabled and strategy == "evo" else [],
-        "apps_max": recorder.MAX_APPS, "apps_hint": APPS_HINT, "apps_empty": APPS_EMPTY,
+        "apps_max": recorder.MAX_APPS, "apps_hint": APPS_HINT, "apps_empty": APPS_EMPTY, "split_name": SPLIT_NAME,
         "mic_volume_range": recorder.MIC_VOLUME, "mic_test_seconds": MIC_TEST_SECONDS,
         "current": opts, "estimates": estimates,
         "estimate": estimates.get(f"{recorder.CUSTOM}|{opts['kbps']}" if custom
@@ -1172,8 +1173,9 @@ def save_quality():
         names = {o["value"]: o["name"] for o in device_options(app_settings.load())}
         if device not in names:
             return _done("quality", "没保存：这个播放设备现在没有了，刷新一下页面再选", error=True)
-    apps = None
-    if form.get("apps_shown"):  # 分轨录勾了哪几个软件（2026-12-10）：只认列出来的（或原来选的、现在没开着的），最多 MAX_APPS 个
+    apps = split = None
+    if form.get("apps_shown"):  # 多音轨勾没勾、勾了哪几个软件（2026-12-10）：只认列出来的（或原来选的、现在没开着的），最多 MAX_APPS 个
+        split = form.get("split_apps") == "1"
         picked = list(dict.fromkeys(form.getlist("audio_apps")))
         if len(picked) > recorder.MAX_APPS:
             return _done("quality", f"没保存：最多选 {recorder.MAX_APPS} 个软件", error=True)
@@ -1187,6 +1189,7 @@ def save_quality():
                        ("recording_codec", codec), ("recording_audio_source", audio_source)):
         app_settings.set_value(key, value)
     if apps is not None:
+        app_settings.set_value(recorder.SPLIT_KEY, True if split else None)
         app_settings.set_value(recorder.APPS_KEY, apps or None)
     if device is not None and device != recorder.device_choice(app_settings.load())[0]:
         found = {d["id"]: d["name"] for d in _playback_devices()}

@@ -1148,14 +1148,17 @@ def make_plan(rules, options, encoder, capture, rec_dir):
     mic = {"kind": "wasapi_input_capture", "name": MIC, "settings": {"device_id": options.mic_device or "default"},  # 选的麦克风（反馈版 #19）
            "volume": options.mic_volume / 100} if options.audio and options.mic else None
     parts = [p for p in (sound, ("mic", mic) if mic else None) if p]
-    if options.audio and options.audio_source == "apps" and rules.get("audio", True):  # 自选软件各一条（2026-12-10）
+    # 多音轨（2026-12-10）：自选软件各一条。录电脑上所有的声音时它们本来就在里面，不再混进第 1 条（不然声音大一倍）
+    in_mix = not (sound and sound[0] == "system")
+    if options.audio and options.split_apps and rules.get("audio", True):
         for name, spec in (capture.get("apps") or [])[:recorder.MAX_APPS]:
             parts.append((recorder.APP_TRACK + name, {"kind": "wasapi_process_output_capture", "name": f"{APP_AUDIO}：{name}",
                                                       "settings": {"window": spec, "priority": 2}}))
     tracks = []
     if len(parts) > 1:  # 第 1 条混好的，后面原声各一条（和 Evo 自己录一样）；OBS 最多 6 条
         tracks = ["mix", *[t for t, _ in parts]]
-        sources += [{**src, "mixers": 1 | (1 << i)} for i, (_, src) in enumerate(parts, 1)]
+        sources += [{**src, "mixers": (1 if in_mix or not t.startswith(recorder.APP_TRACK) else 0) | (1 << i)}
+                    for i, (t, src) in enumerate(parts, 1)]
     elif parts:
         tracks = [parts[0][0]]
         sources.append({**parts[0][1], "mixers": 1})
@@ -1386,7 +1389,7 @@ class EmbeddedRecording(obs_control.ObsRecording):
         capture = self._capture(apex_pid)  # 先定抓哪里：OBS 用哪块显卡跟着它，核显的编码器只给用那块核显的 OBS（fits）
         self._choose(found, capture)
         self._check_device(opts)
-        if opts.audio and opts.audio_source == "apps" and opts.apps:
+        if opts.audio and opts.split_apps and opts.apps:
             capture["apps"] = self._app_specs(opts.apps)
         self.rec_dir.mkdir(parents=True, exist_ok=True)
         self.plan = make_plan(self.rules, opts, self.encoder, capture, self.rec_dir)

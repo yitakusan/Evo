@@ -111,9 +111,7 @@ class Options:
     quality: str = "standard"  # config 里 bits_per_pixel 的一项：best / high / standard / small；或 custom（按 kbps 录）
     kbps: int = 12000  # 画质选 custom 时的码率（config 的 custom_kbps 里的一项，2026-11-28）
     audio: bool = True
-    # 声音：game = 只录 Apex；system = 电脑上所有的声音（系统内录，2026-11-21 用户要的两档）；
-    # apps = Apex 和自选软件分轨（2026-12-10 用户要的第三档：Apex、自选的几个软件各录一条，再加一条混音）
-    audio_source: str = "game"
+    audio_source: str = "game"  # 声音：game = 只录 Apex；system = 电脑上所有的声音（系统内录，2026-11-21 用户要的两档）
     # 电脑上所有的声音录哪个播放设备（2026-12-02 用户要的：NGENUITY、Sonar 这类耳机软件把游戏和语音分成几个设备，
     # 只录 Windows 默认的那个录不到队友语音）：设备 ID（obs_engine.playback_devices），"" = Windows 默认；名字写日志用
     audio_device: str = ""
@@ -124,11 +122,14 @@ class Options:
     # 设备 ID（obs_engine.microphones），"" = Windows 默认；名字写日志用
     mic_device: str = ""
     mic_device_name: str = ""
-    # 声音选 apps 时另外录哪几个软件：((程序名（小写，如 "discord.exe"）, 显示的名字（"Discord"，音轨也叫这个）), …)，最多 MAX_APPS 个
+    # 多音轨（2026-12-10 用户要的，12-11 改成单独一个勾）：勾上时自选的几个软件各录一条音轨（默认不勾）
+    split_apps: bool = False
+    # 多音轨录哪几个软件：((程序名（小写，如 "discord.exe"）, 显示的名字（"Discord"，音轨也叫这个）), …)，最多 MAX_APPS 个
     apps: tuple = ()
 
 
-AUDIO_SOURCES = ("game", "system", "apps")
+AUDIO_SOURCES = ("game", "system")
+SPLIT_KEY = "recording_audio_split"  # 多音轨勾没勾（True / 没有）
 APPS_KEY = "recording_audio_apps"  # [{"exe": "discord.exe", "name": "Discord"}, …]（2026-12-10）
 # 最多自选几个软件：OBS 一个录像最多 6 条音轨 = 混音 + Apex + 麦克风 + 3 个软件
 MAX_APPS = 3
@@ -231,7 +232,8 @@ def options_from(settings, rules=None):
                    audio_device=device_choice(settings)[0], audio_device_name=device_choice(settings)[1],
                    mic=settings.get("recording_mic") is True,
                    mic_volume=pick("recording_mic_volume", range(MIC_VOLUME[0], MIC_VOLUME[1] + 1), default.mic_volume, int),
-                   mic_device=mic_device, mic_device_name=mic_device_name, apps=app_choice(settings))
+                   mic_device=mic_device, mic_device_name=mic_device_name,
+                   split_apps=settings.get(SPLIT_KEY) is True, apps=app_choice(settings))
 
 
 _user32 = ctypes.WinDLL("user32")

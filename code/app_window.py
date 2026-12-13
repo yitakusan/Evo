@@ -267,6 +267,8 @@ class WindowApi:
 
     def _on_navigation_completed(self, sender, args):
         self._retry_panel = False
+        if not args.IsSuccess:
+            logging.getLogger("evo").warning("面板导航失败：WebView2 %s", args.WebErrorStatus)
         if not args.IsSuccess and str(args.WebErrorStatus) in PANEL_CONNECTION_ERRORS:
             source = sender.Source
             self._retry_panel = source is not None and source.Scheme == "http" and source.Authority == self._panel_origin
@@ -360,7 +362,7 @@ def _watch_focus(api, focus):
         except Exception:  # noqa: BLE001 单次失败时仍要能处理下一次托盘请求
             if closed.is_set():
                 return
-            logging.getLogger(__name__).exception("从托盘恢复 Evo 窗口时出错")
+            logging.getLogger("evo").exception("从托盘恢复 Evo 窗口时出错")
 
 
 def run(url, focus=None):
@@ -389,8 +391,10 @@ def run(url, focus=None):
             form.browser.webview.NavigationStarting += api._on_navigation_starting
             form.browser.webview.NavigationCompleted += api._on_navigation_completed
         try:
-            api._splash = splash.Splash(form, theme)
+            # 首次导航还没完成时 Reload 可能刷新空白页，重试固定打开启动时的本机面板地址。
+            api._splash = splash.Splash(form, theme, lambda: form.browser.webview.CoreWebView2.Navigate(url))
         except Exception:  # noqa: BLE001 画不了就算了，照旧是底色
+            logging.getLogger("evo").exception("创建启动画面失败")
             api._splash = None
 
     def shown():
@@ -403,10 +407,6 @@ def run(url, focus=None):
                 threading.Thread(target=_watch_focus, args=(api, focus), name="focus", daemon=True).start()
 
     def loaded():
-        if api._splash is not None:  # 网页一直没来调 page_shown（出错页等）：过一会儿也拿掉启动画面
-            timer = threading.Timer(splash.FALLBACK_AFTER_LOAD, api._splash.remove)
-            timer.daemon = True  # 窗口关了就不等它
-            timer.start()
         try:
             api._hook_fullscreen()
         except Exception:  # noqa: BLE001 挂不上（WebView2 太旧等）：全屏照旧只铺满窗口，不影响别的

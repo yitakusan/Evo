@@ -165,7 +165,8 @@ def draw_checks():
         win.SetWindowLongPtrW(hwnd, -20, ex_style)  # 扩展样式原样写一遍：不能跟着加
         # 比前后是否一样，不看有没有 NATIVE_STYLE 的位：WS_THICKFRAME 和扩展样式的 WS_EX_APPWINDOW 数值相同
         result["扩展样式不动"] = win.GetWindowLongPtrW(hwnd, -20) == ex_style
-        sp = splash.Splash(form, "dark")
+        retry = mock.Mock()
+        sp = splash.Splash(form, "dark", retry)
         sp.scale = 1.0  # 不管这台电脑的缩放，按 100% 画
         result["盖上了"] = form.Controls.Count == 1 and form.Controls[0].Equals(sp.box)  # pythonnet 每次包一层新的，不能用 is
         bmp = Bitmap(1280, 860)
@@ -184,6 +185,21 @@ def draw_checks():
             "icon": px(at["icon"][0] + sp.images["icon"].Width // 2, at["icon"][1] + sp.images["icon"].Height // 2), "track": px(bx + bw - 1, by),
             "close": [px(1280 - 23 + d, 17 + d) for d in range(-3, 4)],
         }
+        with mock.patch.object(splash.log, "warning") as warning:
+            sp._t0 -= splash.PAINT_TIMEOUT
+            sp._tick(None, None)
+            sp._tick(None, None)
+            controls = sp._timeout_panel.Controls
+            result["超时"] = (not sp._gone and not sp.timer.Enabled and warning.call_count == 1
+                            and "加载超时" in controls[0].Text and [controls[i].Text for i in (1, 2)] == ["重试", "关闭"])
+            with mock.patch.object(splash.log, "exception") as error:
+                retry.side_effect = RuntimeError("CoreWebView2 尚未就绪")
+                sp._retry(None, None)
+                result["重试失败"] = error.called and "稍后再试" in controls[0].Text and not sp._gone
+                retry.side_effect = None
+            sp._retry(None, None)
+            result["重试"] = (retry.call_count == 2 and sp.timer.Enabled and not sp._gone
+                            and sp._timeout_panel is None and sp.box.Controls.Count == 0)
         sp._remove_now()
         result["拿掉了"] = form.Controls.Count == 0
         form.Dispose()
@@ -218,6 +234,9 @@ def draw_checks():
         "中间画了图标（不是底色）": p["icon"] != c["bg"],
         "画了加载条的底": p["track"] == c["track"],
         "右上角画了关闭的叉": any(v != c["titlebar"] for v in p["close"]),
+        "超时只记一条日志，保留启动画面并显示重试和关闭": result["超时"],
+        "浏览器组件还没就绪：记日志并保留重试入口": result["重试失败"],
+        "重试后重新等待页面绘制": result["重试"],
         "拿掉以后控件也没了": result["拿掉了"],
     }
 

@@ -800,13 +800,32 @@
         else if (what === "close") api().close();
       });
     });
-    window.addEventListener("pywebviewready", function () {
+    // loaded 也可能是空白页。等 WebView2 报告首次内容绘制，再确认正文连续两帧可见。
+    function painted() {
+      if (document.hidden || !performance.getEntriesByName("first-contentful-paint", "paint").length) return false;
+      var page = document.querySelector("main.page");
+      if (!page) return false;
+      var rect = page.getBoundingClientRect(), style = getComputedStyle(page);
+      return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight
+        && rect.right > 0 && rect.left < innerWidth && style.visibility === "visible"
+        && Number(style.opacity) > 0 && page.innerText.trim().length > 0;
+    }
+    function waitForPaint(previous) {
+      var ready = painted();
+      if (ready && previous) {
+        api().page_shown(evoTheme());
+      } else if (ready) {
+        requestAnimationFrame(function () { waitForPaint(true); });
+      } else {
+        setTimeout(function () { requestAnimationFrame(function () { waitForPaint(false); }); }, 200);
+      }
+    }
+    function bridgeReady() {
+      requestAnimationFrame(function () { waitForPaint(false); });
       api().is_maximized().then(showMaximized);
-      // 网页画出来了（再等两帧）才拿掉窗口的启动画面（splash.py），顺便告诉窗口现在选的主题，下次打开时启动画面用一样的颜色
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () { if (api().page_shown) api().page_shown(evoTheme()); });
-      });
-    });
+    }
+    if (api() && api().page_shown) bridgeReady();
+    else window.addEventListener("pywebviewready", bridgeReady, { once: true });
   })();
 </script>
 {% endif %}

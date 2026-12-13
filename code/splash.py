@@ -4,7 +4,7 @@
   （2026-11-21 量过：源码运行时窗口出来以后约 0.5 秒，打包版、电脑忙的时候更久）
 - 用 WinForms 自己画（app_window.run 在窗口显示之前盖上），不靠 WebView2，窗口一出来就有；网页画好了
   （base.html 调 WindowApi.page_shown）就拿掉，标题栏和网页里的一样，看起来只是中间换成了内容。
-  网页一直没来调（出错页等）：加载完 2 秒后也拿掉；最多盖 15 秒
+  网页一直没来调（出错页等）：15 秒后记日志，提供重试和关闭；继续等网页画好
 - 颜色跟着面板的主题：网页把现在选的主题告诉窗口（WindowApi.remember_theme，记在 settings.json 的 window_theme），
   下次打开时用它；没记过或选的是"跟随系统"，看 Windows 的深浅色设置
 - 那行字（TAGLINE，2026-11-22 用户定的样子和字体）：APEX 用 Cinzel，爱好者用思源宋体（Noto Serif SC）ExtraLight，
@@ -14,6 +14,7 @@
 
 import ctypes
 import io
+import logging
 import math
 import time
 import winreg
@@ -48,8 +49,8 @@ TITLEBAR_H = 34  # 含下边框 1 像素（.titlebar）
 TITLE_PAD, TITLE_ICON, TITLE_GAP = 12, 18, 8
 TITLE_FONT = (PANEL_DIR / "static" / "fonts" / "ChakraPetch-700.woff2", 12, 2)  # .titlebar-name：字体、字号、字间距
 WIN_BTN_W, WIN_ICON = 46, 10  # .win-btn 和里面的小图标
-FALLBACK_AFTER_LOAD = 2.0  # 网页加载完了却一直没调 page_shown：几秒后也拿掉
-GIVE_UP = 15.0  # 最多盖这么久
+PAINT_TIMEOUT = 15.0  # 超时只提示，不露出还没画好的网页
+log = logging.getLogger("evo")
 
 SPI_GETCLIENTAREAANIMATION = 0x1042
 _user32 = ctypes.WinDLL("user32")
@@ -148,7 +149,7 @@ def _bitmap(img):
 class Splash:
     """盖在窗口上的启动画面。在窗口自己的线程里、窗口显示之前创建（app_window.run 的 before_show）；remove() 哪个线程都能调。"""
 
-    def __init__(self, form, theme):
+    def __init__(self, form, theme, retry):
         from System.Drawing import ColorTranslator, SolidBrush
         from System.Windows.Forms import DockStyle, PictureBox
         from System.Windows.Forms import Timer as UiTimer
@@ -158,6 +159,8 @@ class Splash:
         self.animate = animations_on()
         self._t0 = time.perf_counter()
         self._gone = False
+        self._reload_panel = retry
+        self._timeout_panel = None
         self._bar = None  # 加载条在窗口里的位置，动的时候只重画这一块
 
         s, muted = self.scale, self.colors["muted"]
@@ -181,6 +184,7 @@ class Splash:
         self.box.BackColor = ColorTranslator.FromHtml(self.colors["bg"])
         self._erase_first(True)
         self.box.Paint += self._paint
+        self.box.MouseClick += self._click
         form.Controls.Add(self.box)
         self.box.BringToFront()  # 盖在 WebView2 上面
         self.timer = UiTimer()
@@ -236,14 +240,14 @@ class Splash:
         g.SmoothingMode = SmoothingMode.Default
         pen.Dispose()
 
-        # 中间：图标、字、加载条
-        self._draw(g, im["icon"], *at["icon"])
-        self._draw(g, im["tagline"], *at["tagline"])
-        bx, by, bar_w, bar_h = self._bar = at["bar"]
-        g.FillRectangle(b["track"], bx, by, bar_w, bar_h)
-        part = bar_segment(time.perf_counter() - self._t0, bar_w) if self.animate else None
-        if part:
-            g.FillRectangle(b["accent"], bx + part[0], by, part[1] - part[0], bar_h)
+        if self._timeout_panel is None:  # 超时提示和操作按钮占中间这块
+            self._draw(g, im["icon"], *at["icon"])
+            self._draw(g, im["tagline"], *at["tagline"])
+            bx, by, bar_w, bar_h = self._bar = at["bar"]
+            g.FillRectangle(b["track"], bx, by, bar_w, bar_h)
+            part = bar_segment(time.perf_counter() - self._t0, bar_w) if self.animate else None
+            if part:
+                g.FillRectangle(b["accent"], bx + part[0], by, part[1] - part[0], bar_h)
 
         # 窗口四周的细边（.window-frame，最大化时没有）
         if self.form.WindowState != FormWindowState.Maximized:
@@ -252,14 +256,69 @@ class Splash:
         if self._erasing:  # 第一次画好了，换回双缓冲（见 __init__）
             self._erase_first(False)
 
-    def _tick(self, sender, e):
-        from System.Drawing import Rectangle
+    def _click(self, sender, e):
+        """网页还没画好时，右上角的关闭按钮也能用。"""
+        from System.Windows.Forms import MouseButtons
 
-        if self._gone:
+        if (e.Button == MouseButtons.Left and e.Y < round(TITLEBAR_H * self.scale)
+                and e.X >= self.box.ClientSize.Width - round(WIN_BTN_W * self.scale)):
+            self.form.Close()
+
+    def _show_timeout(self):
+        """浏览器可能还没起来，提示和按钮必须由窗口自己显示。"""
+        from System.Drawing import ContentAlignment
+        from System.Windows.Forms import AnchorStyles, Button, FlatStyle, Label, Panel
+
+        panel = Panel()
+        s = self.scale
+        width, height = round(320 * s), round(92 * s)
+        panel.SetBounds((self.box.ClientSize.Width - width) // 2,
+                        (self.box.ClientSize.Height - height) // 2, width, height)
+        panel.BackColor = self.box.BackColor
+        panel.ForeColor = self.brushes["muted"].Color
+        label = Label()
+        label.Text = "面板加载超时。可以继续等待，或重试。"
+        label.TextAlign = ContentAlignment.MiddleCenter
+        label.SetBounds(0, 0, width, round(42 * s))
+        panel.Controls.Add(label)
+        for text, x, action in (("重试", 64, self._retry), ("关闭", 168, lambda *_: self.form.Close())):
+            button = Button()
+            button.Text = text
+            button.FlatStyle = FlatStyle.Flat
+            button.SetBounds(round(x * s), round(50 * s), round(88 * s), round(32 * s))
+            button.Click += action
+            panel.Controls.Add(button)
+        self.box.Controls.Add(panel)
+        panel.Anchor = AnchorStyles(0)  # 不锚定任何一边，窗口大小变化时保持居中
+        self._timeout_panel = panel
+        self.box.Invalidate()
+
+    def _retry(self, sender, e):
+        if self._gone or self._timeout_panel is None:
             return
-        if time.perf_counter() - self._t0 > GIVE_UP:
-            self.remove()
+        try:
+            self._reload_panel()  # 在窗口线程上重试，不依赖网页脚本
+        except Exception:  # noqa: BLE001 组件还没就绪，保留按钮
+            log.exception("重试加载面板失败")
+            self._timeout_panel.Controls[0].Text = "暂时无法重新加载。请稍后再试或关闭面板。"
+            return
+        log.info("面板加载超时后，用户选择重试")
+        self._timeout_panel.Dispose()
+        self._timeout_panel = None
+        self._t0 = time.perf_counter()
+        self.box.Invalidate()
+        self.timer.Start()
+
+    def _tick(self, sender, e):
+        if self._gone or self._timeout_panel is not None:
+            return
+        if time.perf_counter() - self._t0 >= PAINT_TIMEOUT:
+            self.timer.Stop()
+            log.warning("面板加载超时：%g 秒未收到页面绘制确认，保留启动画面", PAINT_TIMEOUT)
+            self._show_timeout()
         elif self.animate and self._bar:
+            from System.Drawing import Rectangle
+
             self.box.Invalidate(Rectangle(*self._bar))
 
     def remove(self):

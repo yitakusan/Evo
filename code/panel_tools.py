@@ -15,7 +15,7 @@
   都回 JSON，没成功 {ok: false, error: 给玩家看的话, offline}
 - /tools/apex-settings（tools_apex_settings.html）：游戏设置方案；/tools/apex-help（tools_apex_help.html）：语音包与启动排查
 - POST /tools/apex-settings/local/<scope>/<action>：本机配置（能做的见 LOCAL_ACTIONS），没成功 {error: 给玩家看的话}
-  - steam/read：不带 account 回本机 Steam 账号 {accounts: [{key, name}]}（key 是加了密的账号编号），带 account 回 {launch}
+  - steam/read：不带 account 回本机 Steam 账号 {accounts: [{key, name, status}]}（key 是选择键），带 account 回 {launch}
   - game/read：{values, colors}；game/preview（changes 是 JSON）：{changes, preview}；game/apply（preview）：{backup}
 子页上侧边栏的"工具"照样是选中的（_side.html）。规则见 docs/面板.md"工具页"。
 """
@@ -72,7 +72,9 @@ def local_config(scope, action):
                 selected = request.form.get("account", "")
                 if not selected:
                     _, accounts = steam_apex_options.accounts(secret)
-                    return _private_json({"accounts": [{"key": key, "name": info[1]} for key, info in accounts.items()]})
+                    return _private_json({"accounts": [
+                        {"key": key, "name": info.name, "status": info.status} for key, info in accounts.items()
+                    ]})
                 return _private_json({"launch": steam_apex_options.LaunchOptions(selected, secret).current})
             if action == "apply":
                 grant = signer.loads(request.form.get("preview", ""), max_age=300)

@@ -11,10 +11,10 @@ APP_PATH = ("userlocalconfigstore", "software", "valve", "steam", "apps", "11724
 
 
 def accounts(secret):
-    """本机 Steam 账号：{加了密的账号编号: (账号编号, 昵称)}。页面只拿到加了密的那个，账号编号不出 Evo。"""
+    """用面板密钥生成不可反查的选择键，原始账号编号只在本机用于定位配置。"""
     folder, found = steam_nicknames.login_list()
-    return folder, {hmac.new(secret.encode(), number.encode(), hashlib.sha256).hexdigest(): (number, name)
-                    for number, name in found.items()}
+    return folder, {hmac.new(secret.encode(), account.number.encode(), hashlib.sha256).hexdigest(): account
+                    for account in found}
 
 
 class LaunchOptions:
@@ -22,9 +22,10 @@ class LaunchOptions:
         folder, found = accounts(secret)
         if selected not in found:
             raise ConfigError("请重新读取并选择 Steam 账号")
-        number, self.name = found[selected]
+        account = found[selected]
+        self.name = account.name
         try:
-            file = ConfigFile.read(folder / "userdata" / number / "config" / "localconfig.vdf")
+            file = ConfigFile.read(folder / "userdata" / account.number / "config" / "localconfig.vdf")
         except FileNotFoundError as error:
             raise ConfigError("这个账号还没有 Steam 本机配置，请先用该账号登录 Steam") from error
         nodes, fields = vdf_nodes(file.text, APP_PATH)

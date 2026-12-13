@@ -43,12 +43,20 @@ permission.addEventListener("close", () => {
   if (permission.returnValue !== "allow") return;
   void run(async () => {
     tell("正在读取 Steam 账号…");
-    const result = await request("read");
+    controls.hidden = true;
     account.replaceChildren(new Option("选择 Steam 账号", ""));
-    for (const entry of result.accounts) account.add(new Option(entry.name, entry.key));
+    const result = await request("read");
+    for (const entry of result.accounts) {
+      const current = entry.status === "current";
+      const label = current ? "（当前登录）" : entry.status === "recent" ? "（最近登录）" : "";
+      account.add(new Option(entry.name + label, entry.key, false, current));
+    }
     controls.hidden = !result.accounts.length;
-    tell(result.accounts.length ? "" : "没找到本机 Steam 账号");
-    if (result.accounts.length) account.focus();
+    if (!result.accounts.length) tell("没找到本机 Steam 账号");
+    else if (account.value) tell("已选中当前登录的账号，可以切换。");
+    else tell("未确认当前登录的账号，请手动选择。");
+  }).then(() => {
+    if (!controls.hidden) account.focus();
   });
 });
 

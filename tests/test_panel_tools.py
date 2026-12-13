@@ -86,7 +86,8 @@ def checks():
         "76561197960265731" { "PersonaName" "另一位" }
     }'''
     out["Steam 登录列表：保留昵称和引号，同名账号可分别选择"] = (
-        steam_nicknames._accounts(source) == {"1": '中文 "昵称"', "2": '中文 "昵称"', "3": "另一位"})
+        {item.number: item.name for item in steam_nicknames._accounts(source)}
+        == {"1": '中文 "昵称"', "2": '中文 "昵称"', "3": "另一位"})
     with TemporaryDirectory() as directory:
         out.update(local_config_checks(client, Path(directory)))
 
@@ -189,7 +190,8 @@ def local_config_checks(client, root):
 
     backup_root = root / "backups"
     with (patch.object(game_aspect, "VIDEO_CONFIG", video), patch.object(paths, "DB_DIR", backup_root),
-          patch.object(steam_nicknames, "login_list", return_value=(root / "Steam", {"123": "测试昵称"})),
+          patch.object(steam_nicknames, "login_list", return_value=(
+              root / "Steam", [steam_nicknames.Account("123", "测试昵称", "current")])),
           patch("game_detect.process_names", return_value={"explorer.exe"}) as processes):
         out["本机配置：读到音量和灵敏度"] = post("game", "read").json["values"] == {
             "masterVolume": 50, "mouseSens": 2, "mouseAim": "切换"}
@@ -221,8 +223,8 @@ def local_config_checks(client, root):
         selection = post("steam", "read").json["accounts"][0]
         selected = selection["key"]
         old_steam = steam.read_bytes()
-        out["Steam 启动项：列出账号只给昵称和加了密的编号，读出选中账号的 Apex 那一行（不是别的游戏的）"] = (
-            set(selection) == {"key", "name"} and selected != "123" and selection["name"] == "测试昵称"
+        out["Steam 启动项：只给昵称、状态和选择键，读出选中账号的 Apex 那一行（不是别的游戏的）"] = (
+            selection == {"key": selected, "name": "测试昵称", "status": "current"} and selected != "123"
             and post("steam", "read", account=selected).json == {"launch": r'-novid +custom "two  spaces" C:\test'}
             and post("steam", "read", account="not-a-key").status_code == 400)
         # 2026-12-05 用户定的：Steam 只读取 + 复制，Evo 不写 Steam 的文件

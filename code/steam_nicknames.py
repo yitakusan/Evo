@@ -1,7 +1,8 @@
-"""玩家在工具页主动点击时，从 Steam 的本机登录列表提取公开昵称。"""
+"""玩家在工具页允许读取后，按 Steam 本机登录列表和注册表标出当前或最近登录的昵称。"""
 
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 import winreg
 
@@ -15,10 +16,29 @@ LOCATIONS = (
 )
 
 
-def _accounts(text):
+class Account(NamedTuple):
+    number: str
+    name: str
+    status: str = ""
+
+
+def _active_user():
+    """ActiveUser 是 32 位账号编号，Steam 退出后可能是 0 或没有这一项。"""
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess") as key:
+            value, kind = winreg.QueryValueEx(key, "ActiveUser")
+    except OSError:
+        return None
+    if kind == winreg.REG_DWORD and isinstance(value, int) and 0 < value <= 0xffffffff:
+        return str(value)
+    return None
+
+
+def _accounts(text, active=None):
     depth = 0
     key = None
     accounts = {}
+    recent = set()
     account = None
     position = 0
     for match in TOKEN.finditer(text):
@@ -32,7 +52,9 @@ def _accounts(text):
             if depth > 1 or key is None or (depth == 0 and key != "users"):
                 raise ValueError("无法识别 Steam 昵称文件")
             if depth == 1:
-                account = key
+                # loginusers.vdf 用 SteamID64，转成与 ActiveUser、userdata 目录相同的编号。
+                number = int(key) - 76561197960265728 if re.fullmatch(r"[0-9]{17}", key) else 0
+                account = str(number) if 0 < number <= 0xffffffff else None
             depth += 1
             key = None
         elif part == "}":
@@ -44,16 +66,21 @@ def _accounts(text):
         else:
             if depth != 2:
                 raise ValueError("无法识别 Steam 昵称文件")
-            if key == "personaname":
+            if account and key == "personaname":
                 name = re.sub(r'\\(["\\])', r'\1', part[1:-1]).strip()
-                if name and account and re.fullmatch(r"[0-9]{17}", account):
-                    number = int(account) - 76561197960265728
-                    if 0 < number <= 0xffffffff:
-                        accounts[str(number)] = name
+                if name:
+                    accounts[account] = name
+            elif account and key == "mostrecent" and part == '"1"':
+                recent.add(account)
             key = None
     if position != len(text) or depth != 0 or key is not None:
         raise ValueError("无法识别 Steam 昵称文件")
-    return accounts
+    # MostRecent 在登出后仍可能保留。只有注册表能确认当前账号，多条最近记录则不猜。
+    marked, status = active, "current"
+    if active not in accounts:
+        marked = recent.pop() if len(recent) == 1 else None
+        status = "recent"
+    return [Account(number, name, status if number == marked else "") for number, name in accounts.items()]
 
 
 def login_list():
@@ -74,5 +101,5 @@ def login_list():
             continue
         if len(raw) > MAX_BYTES:
             raise ValueError("Steam 昵称文件太大")
-        return Path(folder), _accounts(raw.decode("utf-8-sig"))
-    return None, {}
+        return Path(folder), _accounts(raw.decode("utf-8-sig"), _active_user())
+    return None, []

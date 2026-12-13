@@ -25,6 +25,9 @@ from datetime import datetime
 from pathlib import Path
 
 import recorder
+import recording_log
+import storage
+import system_load
 
 STRATEGY_KEY = "recording_strategy"  # 录制策略："evo"（默认，Evo 自己用 ffmpeg 录）/ "obs"
 STRATEGIES = ("evo", "obs")
@@ -57,13 +60,6 @@ def saved_conf(settings):
     except (TypeError, ValueError):
         port = DEFAULT_PORT
     return {"port": port, "password": str(conf.get("password") or "")}
-
-
-def _log():
-    """写进 Evo 的运行记录（托盘程序的 logger）。"""
-    import logging
-
-    return logging.getLogger("evo").info
 
 
 def _looks_like_obs(exe):
@@ -99,7 +95,7 @@ def saved_exe(settings, log=None):
     except (OSError, ValueError):
         return None
     if not _looks_like_obs(exe):
-        (log or _log())(f"设置里记的 OBS（{exe}）不像 OBS，不打开它；按安装位置找")
+        (log or recording_log.logger.warning)(f"设置里记的 OBS（{exe}）不像 OBS，不打开它；按安装位置找")
         return None
     return exe
 
@@ -223,7 +219,7 @@ def launch(exe):
     不是靠 OBS 文件夹里的 portable_mode.txt；不加的话 OBS 会去用 %APPDATA% 里的设置）。打开了返回 True。"""
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.NORMAL_PRIORITY_CLASS
     if not _looks_like_obs(exe):  # 设置里记下的位置来自数据文件夹，不像 OBS 就不打开（2026-12-06）
-        _log()(f"要打开的 OBS（{exe}）不像 OBS，不打开")
+        recording_log.logger.warning("要打开的 OBS（%s）不像 OBS，不打开", exe)
         return False
     args = [str(exe), "--minimize-to-tray"] + (["--portable"] if portable_root(exe) else [])
     try:
@@ -596,7 +592,12 @@ class ObsRecording:
         self.size = (video.get("outputWidth"), video.get("outputHeight"))
         fps = (video.get("fpsNumerator") or 0) / (video.get("fpsDenominator") or 1)
         self._next_status = time.monotonic() + self.STATUS_SECONDS
+        self._log_start(fps)
+
+    def _log_start(self, fps):
+        """先记下实际使用的录制参数，再在后台记录这次开录时的环境。"""
         self.log(self.start_text(fps))
+        recording_log.snapshot(storage.APP_VERSION, self.LABEL, system_load.snapshot_text)
 
     def start_text(self, fps):
         """开始录时日志里那一行（内置 OBS 换成写自己的画质）。"""

@@ -63,7 +63,6 @@
 import atexit
 import ctypes
 import json
-import logging
 import os
 import re
 import shutil
@@ -87,10 +86,7 @@ import recorder
 import storage
 from panel_common import LEGEND_ICONS, screen_size
 from paths import DATA_DIR, EXE_DIR, local_absolute
-
-# 写进数据文件夹的 logs/evo.log（evo_app 设好的）。不用 Flask 的 current_app.logger：它只输出到控制台，安装版没有控制台，
-# 写了等于没写（2026-11-29：5060 的玩家升到 0.7.5 检测不过，发来的 evo.log 里看不到原因）
-log = logging.getLogger("evo")
+from recording_log import logger as log
 
 bp = Blueprint("recordings", __name__)
 EVENTS = {  # 事件 → (显示名, 样式)：颜色以外还写着名字（时间轴上悬停、下面的列表），不只靠颜色分
@@ -784,8 +780,9 @@ def save_clips():
     if highlights.existing(path, edits=False):  # 自己剪过（快速剪辑）不算存过高光
         return done("这一局已经存过高光了", error=True)
     try:
-        clips = highlights.save(_ffmpeg(), path, highlights.choices(app_settings.load()), log=lambda line: None)
+        clips = highlights.save(_ffmpeg(), path, highlights.choices(app_settings.load()), log=log.info)
     except highlights.HighlightError as e:
+        log.warning("录像：保存高光失败（%s）", e)
         return done(f"没存成：{e}", error=True)
     if not clips:
         return done("这一局没有设置页里勾选的事件，没有存", error=True)
@@ -806,8 +803,9 @@ def save_edit():
     except ValueError:
         pieces = None
     try:
-        out = highlights.save_edit(_ffmpeg(), path, pieces, log=lambda line: None)
+        out = highlights.save_edit(_ffmpeg(), path, pieces, log=log.info)
     except highlights.HighlightError as e:
+        log.warning("录像：导出快速剪辑失败（%s）", e)
         return jsonify({"ok": False, "error": f"没剪成：{e}"}), 400
     seconds = recorder.mp4_duration(out) or 0
     count = len(pieces)

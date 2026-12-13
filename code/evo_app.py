@@ -36,10 +36,11 @@ import time
 import traceback
 import webbrowser
 from ctypes import wintypes
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from queue import Empty
 
+import evo_logging
+import recording_log
 import source_run
 
 # 用源码运行时：战绩记进安装版的数据文件夹，截图存进项目（见 source_run.py）。要在导入 paths 之前设好；
@@ -71,15 +72,7 @@ PANEL_PORTS = range(5000, 5020)
 # ---------- 运行记录 ----------
 
 def setup_logging():
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    logger = logging.getLogger("evo")
-    logger.setLevel(logging.INFO)
-    handler = RotatingFileHandler(LOG_DIR / "evo.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
-    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
-    logger.addHandler(handler)
-    if sys.stdout is not None:  # 用源码运行时同时打印到终端；打包后没有终端
-        logger.addHandler(logging.StreamHandler(sys.stdout))
-    return logger
+    return evo_logging.setup_logging(LOG_DIR)
 
 
 # ---------- 只运行一个 ----------
@@ -412,8 +405,10 @@ def collect_process(stop, queue):
         from capture import NeedRestart
 
         try:
-            live_collect.collect(stop=stop, log=lambda msg: queue.put(("log", msg)), status=_QueueStatus(queue),
-                                 usage_root=os.getppid())  # 对局中的占用：从托盘程序算起（连同窗口）
+            with evo_logging.forward_logs(queue, "recording"):
+                live_collect.collect(stop=stop, log=lambda msg: queue.put(("log", msg)), status=_QueueStatus(queue),
+                                     recording_log=recording_log.logger.info,
+                                     usage_root=os.getppid())  # 对局中的占用：从托盘程序算起（连同窗口）
         except NeedRestart as e:  # 刚把 Evo 设成「节能」（capture.py）：新开的记录程序才生效
             queue.put(("restart", str(e)))
     except Exception:  # noqa: BLE001 把出错信息交给托盘程序写进日志
@@ -519,6 +514,9 @@ class Recorder:
                 continue
             if kind == "log":
                 self.log(rest[0])
+            elif kind == "recording":
+                record = rest[0]
+                logging.getLogger(record.name).handle(record)  # 只有托盘写文件，保留原时间、级别和子 logger
             elif kind == "status":
                 status[rest[0]] = rest[1]
                 self.on_change()
@@ -578,7 +576,8 @@ def window_process(url, focus, queue):
             queue.put(("installed", detail))
         import app_window
 
-        app_window.run(url, focus)
+        with evo_logging.forward_logs(queue, "window-log"):
+            app_window.run(url, focus)
     except Exception:  # noqa: BLE001
         import traceback
 
@@ -634,10 +633,14 @@ class PanelServer:
                 if proc.is_alive():
                     continue
                 break
-            if kind == "installed":
+            if kind == "window-log":
+                logging.getLogger(detail.name).handle(detail)
+            elif kind == "installed":
                 self.log(detail)
             else:
                 problem = kind, detail
+        if problem is None and not self._closing and getattr(proc, "exitcode", None):
+            self.log(f"窗口进程异常退出（退出码 {proc.exitcode}）")
         if problem is None:
             if not self._closing:
                 self.on_window_closed()  # 用户关掉了窗口（Evo 还在托盘里）

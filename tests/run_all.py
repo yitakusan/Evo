@@ -117,6 +117,7 @@ TESTS = {"总结页停留": "test_summary_page", "轻量（按需加载模型）
          "面板启动时挑端口（被占用的端口不硬绑、默认端口被占往后挑、全占满说一句、--port 被占报错）": "test_panel_port",
          "启动项的玩家方案（白名单对得上、列表、我的、分享、赞踩删、连不上、页面）": "test_community",
          "用玩家自己的 OBS 录（连 OBS 的控制接口、读 OBS 的设置、录完原样转 MP4、记录程序帮着打开 OBS、设置页的录制策略）": "test_obs",
+         "录像日志（两份日志、子进程转发、轮换和开录时的环境）": "test_recording_log",
          "内置 OBS 录像（设置翻译成 OBS 的、挑编码器、控制插件的管道、不联网；有精简版 OBS 时真录一段）": "test_obs_engine",
          "更新公告图（分组和网页、横版和抖音竖版出图、条数多时分两栏、太多时报错、publish.py 出不了图不停下；没有 Edge 跳过出图）": "test_release_card",
          "安装版（认得安装版、应用和功能里的登记、原地变成安装版、桌面快捷方式的提问；装了 Inno Setup 7 时真的编安装程序）": "test_installed",
@@ -152,7 +153,7 @@ CORE_MODEL_MODULES = frozenset({
     "pack_ocr", "pack_heirloom", "pack_vision", "pack_counter", "pack_watcher",
 })
 RECORDING_MODULES = frozenset({
-    "recorder", "match_recording", "highlights", "obs_control", "obs_engine", "panel_recordings",
+    "recorder", "match_recording", "highlights", "obs_control", "obs_engine", "panel_recordings", "recording_log",
 })
 SMOKE_REPLAY = "test_simplified_pubs"  # 最短的一组整局重放（约 17 秒）：看记录程序带着改过的录像代码照样跑得通
 FAKE_GAME_MODEL = {"run_collect", "FakeCamera", "FakeClock", "shot", "load", "SHOTS", "screen_ready", "MissingShots",

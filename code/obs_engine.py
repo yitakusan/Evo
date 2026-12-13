@@ -44,7 +44,6 @@ import obs_control
 import paths
 import process_info
 import recorder
-import system_load
 
 DIR_ENV = "EVO_OBS_DIR"  # 精简版 OBS 的文件夹（不设时找 Evo\obs、dist\obs）
 PROFILE = COLLECTION = "Evo"
@@ -1320,18 +1319,8 @@ class EmbeddedRecording(obs_control.ObsRecording):
         self._next_status = time.monotonic() + STATUS_SECONDS
         if self.capture_mode == "window":
             self._check_window()
-        self.log(self.start_text(self.plan["fps"]))
-        threading.Thread(target=self._log_load, name="开录时的内存、显存", daemon=True).start()  # 第一次读约 0.5 秒，不拖开录
+        self._log_start(self.plan["fps"])
         self._note_focus(status)
-
-    def _log_load(self):
-        """开录时电脑还剩多少内存、显存用了多少（system_load；查"开了录像游戏卡"用，读不到的项不写）。"""
-        try:
-            load = system_load.snapshot_text()
-        except Exception:  # noqa: BLE001  只是写日志，出错不管
-            return
-        if load:
-            self.log(f"录像：开录时电脑：{load}")
 
     def _choose(self, found, capture):
         """挑编码器（self.encoder）：按 OBS 用的那块显卡（capture 的 gpu、prefer，见 obs_gpu）。这台电脑编不了设置里选的

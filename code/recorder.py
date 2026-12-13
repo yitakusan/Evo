@@ -56,13 +56,6 @@ def load_rules():
     return game_lang.load(CONFIG_NAME)
 
 
-def _log():
-    """写进 Evo 的运行记录（托盘程序的 logger）。"""
-    import logging
-
-    return logging.getLogger("evo").info
-
-
 def find_ffmpeg(data_dir=None):
     """ffmpeg.exe 的路径，找不到返回 None。依次看：Evo 自带的（安装包里 Evo\\ffmpeg\\ffmpeg.exe，
     tools/build_ffmpeg.py 编的精简版，0.7.0 起正式版也带）、数据文件夹里的 ffmpeg\\ffmpeg.exe、

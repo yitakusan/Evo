@@ -1041,13 +1041,15 @@ class Usage:
 
 
 def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.0, match_interval=None,
-            stop=None, deadline=None, log=print, status=None, keep_all=None, game_aspect=None, usage_root=None):
+            stop=None, deadline=None, log=print, status=None, keep_all=None, game_aspect=None, usage_root=None,
+            recording_log=None):
     """采集主循环：一直截屏、识别、记录，直到下面任何一种情况发生，然后安全收尾（没存完的局存下、释放截屏和识别模型）：
     - stop（threading.Event）被设置：托盘程序在游戏关闭、暂停或退出时用它喊停
     - 到达 deadline（time.monotonic() 的时刻）
     - 在终端按 Ctrl+C
     interval：平时每隔几秒截一张；fast：停在总结页、数字还没读全时，和停在经验值页时；match_interval：对局中（默认看 config/hud.json，0.3 秒）
     log：输出一行文字的函数（终端里是 print，托盘程序里写进日志文件）
+    recording_log：录像单独的输出函数，没传时跟着 log（命令行和测试）
     status：字典，记下的局数会实时写进 status["saved"]（托盘图标显示用）
     keep_all：保留全部截图。None = 按设置页的开关（screenshots.keep_all()），每局结束时再看一眼，
     改了从下一局开始生效；True / False = 整次记录都这样（测试时直接指定）
@@ -1144,7 +1146,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     seasons = SeasonWatcher(engine, conn, post, log)  # 录入历史赛季数据（设置页的按钮）
     packs = PackWatcher(engine, conn, log)
     # 录像（设置里打开才录，默认关；见 match_recording.py）。mode：开局横幅读到的模式（设置里"录哪些模式"用）
-    recording = match_recording.MatchRecorder(log, mode=lambda: post.info.get("mode"))
+    recording = match_recording.MatchRecorder(recording_log or log, mode=lambda: post.info.get("mode"))
 
     def season_languages():
         preferred = detector.lang
@@ -1292,14 +1294,14 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
     finally:
         now = datetime.now()
 
-        def step(what, action):
+        def step(what, action, on_error=log):
             """收尾时一步出错不能把后面全跳过（2026-12-06）：以前是一条线串下来的，`summary.finish()` 一抛，
             后面的停录像、交数据、关数据库全被跳过——内置 OBS 停不下来、这一局的右上角数据也没交出去。
             日志里带上 traceback（维护者的要求）：只知道"哪个名字出错"看不出是哪一行。"""
             try:
                 return action()
             except Exception as e:  # noqa: BLE001
-                log(f"收尾：{what}出错（{e!r}），接着收别的\n{traceback.format_exc().rstrip()}")
+                on_error(f"收尾：{what}出错（{e!r}），接着收别的\n{traceback.format_exc().rstrip()}")
                 return None
 
         # 收尾的顺序（2026-12-06 维护者定的）：先把这一局的战绩存下来，最后才停录像、拼 MP4。
@@ -1313,7 +1315,7 @@ def collect(db_path=storage.DB_PATH, interval=1.0, fast=0.3, summary_timeout=10.
         step("收大厅、经验值页", other.leave)
         step("交这一局的数据", post.finish)
         step("收开箱", partial(packs.finish, now))  # 不用 lambda：后面 del 了 packs，ruff 会误报 F821
-        step("停录像、拼 MP4", recording.close)  # 最慢的一步放在战绩之后：强杀时先保战绩
+        step("停录像、拼 MP4", recording.close, recording_log or log)  # 最慢的一步放在战绩之后：强杀时先保战绩
         step("收占用统计", lambda: meter.finish(total()))
         step("收游戏画面比例", aspect.reset)
         step("收赛季", lambda: seasons.stop(now))

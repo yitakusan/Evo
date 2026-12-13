@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_log_modules.html" import log_modules, log_modules_js %}
 {% block title %}反馈 · Evo{% endblock %}
 
 {# 「反馈」页（反馈版，panel_feedback.py，2026-11-30 用户定的；规则见 docs/面板.md"反馈页"）。
@@ -130,8 +131,9 @@
       <label class="fb-attach" id="fb-attach">
         <input type="checkbox" id="fb-log" name="log">
         <span><span class="fb-attach-name">附上日志</span>（只有开发者能看到，方便查问题）
-          <span class="fb-attach-desc">Evo 的运行记录（里面有你和队友的游戏名）、版本、系统、显卡、分辨率和相关设置；不含截图、录像和战绩。请放心，我们会在 30 天后自动删除你提供的日志。</span></span>
+          <span class="fb-attach-desc">日志可能含你和队友的游戏名、出错信息、录屏环境、设备名称、系统和相关设置，不含截图、录像和战绩。请放心，我们会在 30 天后自动删除你提供的日志。</span></span>
       </label>
+      <div id="fb-log-modules" hidden>{{ log_modules() }}</div>
       <p class="fb-public">发出去以后所有 Evo 玩家都能看到，不要在内容区填写 QQ 号、手机号这类个人信息。</p>
       <p class="fb-err fb-form-err" id="fb-form-err" role="alert"></p>
       <div class="dialog-actions">
@@ -212,7 +214,9 @@
   function post(url, fields) {
     var body = new FormData();
     body.append("token", TOKEN);
-    Object.keys(fields).forEach(function (k) { body.append(k, fields[k]); });
+    Object.keys(fields).forEach(function (k) {
+      [].concat(fields[k]).forEach(function (value) { body.append(k, value); });
+    });
     return fetch(url, { method: "POST", body: body }).then(function (r) { return r.json(); });
   }
   var msgTimer = null;
@@ -461,7 +465,9 @@
   var titleIn = document.getElementById("fb-title"), bodyIn = document.getElementById("fb-body");
   var contactIn = document.getElementById("fb-contact"), QQ = /^[1-9][0-9]{4,11}$/;
   var logBox = document.getElementById("fb-log"), attach = document.getElementById("fb-attach");
-  var busy = false, logCode = null;
+  {{ log_modules_js() }}
+  var logModules = document.getElementById("fb-log-modules"), selected = logModulePicker(logModules);
+  var busy = false;
   function kind() { return form.querySelector("input[name=kind]:checked").value; }
   function step(name, focus) {
     dialog.querySelectorAll("[data-fb-step]").forEach(function (el) { el.hidden = el.dataset.fbStep !== name; });
@@ -471,6 +477,7 @@
   function syncKind() {
     var k = kind();
     attach.hidden = k !== "bug";
+    logModules.hidden = attach.hidden || !logBox.checked;
     bodyIn.placeholder = PLACEHOLDER[k];
   }
   function counters() {
@@ -521,6 +528,7 @@
     titleIn.focus();
   }
   document.getElementById("fb-new").addEventListener("click", openDialog);
+  logBox.addEventListener("change", syncKind);
   form.querySelectorAll("input[name=kind]").forEach(function (r) { r.addEventListener("change", syncKind); });
   titleIn.addEventListener("input", function () { counters(); similar(); if (titleIn.value.trim().length >= TITLE_MIN) fieldError("fb-title-err"); });
   bodyIn.addEventListener("input", counters);
@@ -542,29 +550,29 @@
       fieldError("fb-form-err", "没发出去：" + res.error);
       return;
     }
-    titleIn.value = ""; bodyIn.value = ""; contactIn.value = ""; logBox.checked = false; logCode = null;
+    titleIn.value = ""; bodyIn.value = ""; contactIn.value = ""; logBox.checked = false;
     dialog.close();
     load(true, function () {
       jump(res.post);
       say("发出去了（第 " + res.post + " 条）" + (res.log ? "，日志也带上了" : ""));
     });
   }
-  function send(withLog) {
+  function send(logCode) {
     var fields = { kind: kind(), title: titleIn.value, body: bodyIn.value, contact: contactIn.value.replace(/\s+/g, "") };
-    if (withLog && logCode) fields.log = logCode;
+    if (logCode) fields.log = logCode;
     document.getElementById("fb-busy-text").textContent = "正在发送…";
     step("busy");
     return post(URLS.post, fields).then(finish, function () { finish({ ok: false, error: "Evo 的后台没有回答" }); });
   }
   function sendWithLog() {
+    var modules = selected();
+    if (!modules.length) return;
     busy = true;
-    if (logCode) return send(true);
     document.getElementById("fb-busy-text").textContent = "正在打包日志、发送…";
     step("busy");
-    post(URLS.logs, { note: "[反馈] " + titleIn.value + "\n" + bodyIn.value }).then(function (res) {
+    post(URLS.logs, { modules: modules, note: "[反馈] " + titleIn.value + "\n" + bodyIn.value }).then(function (res) {
       if (!res.ok) throw res;
-      logCode = res.code;
-      return send(true);
+      return send(res.code);
     }).catch(function (err) {
       busy = false;
       document.getElementById("fb-logfail-text").textContent = "日志没发出去：" + (err && err.error ? err.error : "Evo 的后台没有回答");
@@ -580,10 +588,10 @@
     if (qqError) { fieldError("fb-contact-err", qqError); contactIn.focus(); return; }
     if (kind() === "bug" && logBox.checked) return sendWithLog();
     busy = true;
-    send(false);
+    send();
   });
   dialog.querySelector("[data-fb-retry]").addEventListener("click", sendWithLog);
-  dialog.querySelector("[data-fb-nolog]").addEventListener("click", function () { busy = true; send(false); });
+  dialog.querySelector("[data-fb-nolog]").addEventListener("click", function () { busy = true; send(); });
   dialog.querySelector("[data-fb-back]").addEventListener("click", function () { step("form", "#fb-submit"); });
   dialog.querySelectorAll("[data-fb-close]").forEach(function (b) { b.addEventListener("click", function () { dialog.close(); }); });
   dialog.addEventListener("cancel", function (e) { if (busy) e.preventDefault(); });  // 正在发送时按 Esc 不关

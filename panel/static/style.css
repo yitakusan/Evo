@@ -1137,11 +1137,21 @@ progress.switch-spinner:indeterminate::slider-fill { display: none; background: 
 .finance-kind-in { color: var(--good); }
 .finance-kind-out { color: var(--bad); }
 @media (prefers-reduced-motion: reduce) { .finance-open, .finance-go svg { transition: none; } }
-/* "关于 Evo"下面的两个日志入口（2026-12-10）：上下排，和"反馈版"一样宽；弹窗一步一步换内容（settings.html 的 data-logs-step） */
+/* "关于 Evo"下面的日志入口：上下排，和"反馈版"一样宽；弹窗一步一步换内容（settings.html 的 data-logs-step） */
 .logs-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .logs-actions .btn { width: 100%; justify-content: center; min-height: 40px; }
 .logs-actions .btn svg { flex: none; color: var(--muted); }
 .logs-actions .btn:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.logs-actions summary { cursor: pointer; font-size: 13px; text-align: center; padding: 5px; }
+.logs-actions summary:focus-visible, .logs-modules input:focus-visible { outline: 2px solid var(--p3-bg); outline-offset: 2px; }
+.logs-actions .logs-modules { margin: 8px 0; }
+.logs-modules { min-width: 0; margin: 0; padding: 0; border: 0; text-align: left; font-size: 13px; }
+.logs-modules legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.logs-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 4px 8px; }
+.logs-choices label { display: flex; align-items: center; gap: 6px; cursor: pointer; min-height: 28px; }
+.logs-choices input { width: 16px; height: 16px; margin: 0; accent-color: var(--p3-bg); }
+.logs-hint, .logs-empty { margin: 6px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.logs-empty { color: var(--bad); }
 .logs-status { margin: 8px 0 0; min-height: 1.4em; font-size: 12px; line-height: 1.6; text-align: center;
   overflow-wrap: anywhere; color: var(--muted); }
 .logs-status.ok { color: var(--good); }

@@ -1,0 +1,38 @@
+{# 桌面导出、发送日志、反馈附日志共用。模块名与 send_logs.ALL_MODULES 对应，按文件选择。 #}
+{% macro log_modules() %}
+<fieldset class="logs-modules">
+  <legend>日志内容</legend>
+  <div class="logs-choices">
+    <label><input type="checkbox" data-logs-all checked>全选</label>
+    <label><input type="checkbox" value="evo" checked>主日志</label>
+    <label><input type="checkbox" value="recording" checked>录屏日志</label>
+    <label><input type="checkbox" value="packs" checked>开箱日志</label>
+    <label><input type="checkbox" value="obs" checked>内置 OBS</label>
+    <label><input type="checkbox" value="info" checked>系统与设置</label>
+  </div>
+  <p class="logs-hint">主日志也含录屏记录。只查录屏时，单选「录屏日志」即可。内置 OBS 日志和崩溃报告在本地全部导出，上传仅含最近 3 份日志和 1 份崩溃报告。</p>
+  <p class="logs-empty" role="alert" hidden>请至少选择一项。</p>
+</fieldset>
+{% endmacro %}
+
+{% macro log_modules_js() %}
+function logModulePicker(parent) {
+  var box = parent.querySelector(".logs-modules"), all = box.querySelector("[data-logs-all]");
+  var choices = Array.from(box.querySelectorAll("input[value]"));
+  function selected() {
+    return choices.filter(function (item) { return item.checked; }).map(function (item) { return item.value; });
+  }
+  box.addEventListener("change", function (e) {
+    if (e.target === all) choices.forEach(function (item) { item.checked = all.checked; });
+    var count = selected().length;
+    all.checked = count === choices.length;
+    all.indeterminate = count > 0 && count < choices.length;
+    box.querySelector(".logs-empty").hidden = count > 0;
+  });
+  return function () {
+    var values = selected();
+    if (!values.length) all.focus();
+    return values;
+  };
+}
+{% endmacro %}

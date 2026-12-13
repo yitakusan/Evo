@@ -170,6 +170,11 @@ def pack_checks(info):
         p.write_text("Unhandled exception: c0000005\n", encoding="utf-8")
         os.utime(p, (1_700_000_000 + n, 1_700_000_000 + n))
     (obs / "logs" / "readme.md").write_text("不是日志", encoding="utf-8")
+    local, _ = send_logs.build_zip(obs_folder=obs, modules=["obs"], for_upload=False)
+    with zipfile.ZipFile(io.BytesIO(local)) as zf:
+        out["本地单选内置 OBS 导出全部日志和崩溃报告，旧日志也脱敏"] = (
+            len(zf.namelist()) == 7 and all(n.startswith("obs_") and n.endswith(".txt") for n in zf.namelist())
+            and "张三" not in zf.read("obs_logs/2026-12-01 20-00-00.txt").decode("utf-8"))
     picked = [p.name for p in send_logs.obs_log_files(obs)]
     data4, files4 = send_logs.build_zip("", log_dir=tmp, info=info, obs_folder=obs)
     zf4 = zipfile.ZipFile(io.BytesIO(data4))
@@ -216,6 +221,30 @@ def pack_checks(info):
         len(small) <= len(data) - 7000 and kept[:2] == ["evo.log", "packs.log"]
         and "evo.log.3" not in kept and "packs.log.3" not in kept
         and sum(name.startswith("obs_") for name in kept) == 4)
+
+    for name in ("recording.log", "recording.log.1", "recording.log.tmp", "recording.log.1.bak"):
+        (tmp / name).write_text(r"录屏目录 C:\Users\测试用户名\Videos", encoding="utf-8")
+    data, _ = send_logs.build_zip(log_dir=tmp, info=info, obs_folder=obs)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        out["全选包含录屏日志和轮换备份，跳过临时文件"] = (
+            {n for n in zf.namelist() if "recording" in n} == {"evo_logs/recording.log", "evo_logs/recording.log.1"})
+    with mock.patch.object(send_logs, "collect_info", side_effect=AssertionError("未勾选的系统信息不能收集")), \
+         mock.patch.object(send_logs, "obs_log_files", side_effect=AssertionError("未勾选的 OBS 不能读取")):
+        data, _ = send_logs.build_zip(log_dir=tmp, modules=["recording"])
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        out["只勾录屏仅打包 recording.log 及轮换备份，每份脱敏"] = (
+            zf.namelist() == ["evo_logs/recording.log", "evo_logs/recording.log.1"]
+            and all("测试用户名" not in zf.read(n).decode() for n in zf.namelist()))
+    data, _ = send_logs.build_zip(log_dir=tmp, info=info, obs_folder=obs, modules=["info", "obs"])
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        out["系统与设置和 OBS 可以单独选择，未选主日志、录屏、开箱时不带它们"] = (
+            set(zf.namelist()) == {"info.json", "info.txt", *obs_names})
+    with mock.patch.object(send_logs, "MAX_ZIP", 10):
+        data, _ = send_logs.build_zip(log_dir=tmp, info=info, obs_folder=obs, for_upload=False)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        out["一键本地导出不受上传大小限制，所有模块和旧备份都保留"] = {
+            "evo_logs/evo.log.3", "evo_logs/packs.log.3", "evo_logs/recording.log.1",
+            "info.json", "info.txt", *obs_names} <= set(zf.namelist())
     return out
 
 
@@ -317,7 +346,7 @@ def desktop_checks():
 def panel_checks(base):
     """设置页「发送日志」/「导出日志文件」。这台电脑上可能有内置 OBS 的日志（dist/obs）：这一段不带它们，只看 Evo 的 4 个（OBS 的在 pack_checks 里查）。"""
     real_obs = send_logs.obs_log_files
-    send_logs.obs_log_files = lambda folder=None: []
+    send_logs.obs_log_files = lambda folder=None, **kwargs: []
     try:
         return _panel_checks(base)
     finally:
@@ -335,6 +364,12 @@ def _panel_checks(base):
         and 'id="send-logs"' in page
         and page.index('id="send-logs-open"') < page.index('id="export-logs-open"')
         and "只保存到桌面" in page and "不会上传" in page and "换一个短码" in page)
+    feedback_page = client.get("/feedback").get_data(as_text=True)
+    out["一键导出全部、按模块导出、发送、反馈附日志入口齐全"] = (
+        "导出全部日志" in page and 'id="export-logs-selected"' in page and 'id="fb-log-modules"' in feedback_page
+        and page.count('class="logs-modules"') == 2 and feedback_page.count('class="logs-modules"') == 1
+        and all(page.count(f'value="{k}" checked') >= 2 and f'value="{k}" checked' in feedback_page
+                for k in send_logs.ALL_MODULES))
     out["打开设置页不发任何请求"] = not Handler.requests
     out["没带口令：拒绝"] = client.post("/settings/send-logs", data={"note": "x"}).status_code == 403
     unauth_folder = Path(tempfile.mkdtemp(prefix="evo-desktop-unauth-"))
@@ -401,6 +436,22 @@ def _panel_checks(base):
             and after_log == after_note + 1 and log_reply.get("code") == "P9M4Z7"
             and not log_reply.get("reused"))
 
+        before = len(Handler.requests)
+        bad = [client.post("/settings/send-logs", data={"token": token, "modules": choice}).get_json()
+               for choice in ([""], ["evo", "../other"], ["recording"])]
+        out["空勾选、含未知模块、所选日志不存在都不上传，也不会误发全部"] = (
+            all(not item["ok"] for item in bad) and len(Handler.requests) == before)
+        (Path(send_logs.LOG_DIR) / "recording.log").write_text("开录环境", encoding="utf-8")
+        def send_selected(modules):
+            return client.post("/settings/send-logs", data={"token": token, "modules": modules}).get_json()
+        first = send_selected(["recording"])
+        with zipfile.ZipFile(io.BytesIO(Handler.requests[-1][2])) as zf:
+            only_recording = zf.namelist() == ["evo_logs/recording.log"]
+        second = send_selected(["recording", "info"])
+        third = send_selected(["info", "recording"])
+        out["发送按勾选项打包，更换系统信息选项不复用短码，同一选择调换顺序可复用"] = (
+            only_recording and first["ok"] and second["ok"] and third.get("reused")
+            and len(Handler.requests) == before + 2)
         telemetry.STATS_URL = "http://127.0.0.1:9"  # 没人听的端口
         reply = client.post("/settings/send-logs", data={"token": token}).get_json()
         out["连不上：回没发出去的原因，写一行日志"] = (
@@ -418,6 +469,8 @@ def _panel_checks(base):
     Handler.requests.clear()
     try:
         reply = client.post("/settings/save-logs", data={"token": token, "note": "存桌面"}).get_json()
+        single = client.post("/settings/save-logs", data={"token": token, "modules": "recording"}).get_json()
+        refused = client.post("/settings/save-logs", data={"token": token, "modules": ""}).get_json()
     finally:
         send_logs.desktop_dir, send_logs.reveal = real_desktop, real_reveal
     saved = Path(reply.get("path", ""))
@@ -425,9 +478,13 @@ def _panel_checks(base):
         saved_names = zf.namelist()
     out["导出日志文件：存好、在资源管理器里选中它、名字是 EVOLogs-日期.zip、不联网"] = (
         reply.get("ok") is True and reply.get("name") == saved.name and saved.parent == folder
-        and saved.is_file() and revealed == [str(saved)]
+        and saved.is_file() and revealed == [str(saved), single["path"]]
         and saved.name == f"EVOLogs-{datetime.now():%Y%m%d}.zip"
-        and "feedback.txt" in saved_names and not Handler.requests)
+        and "feedback.txt" in saved_names and "evo_logs/recording.log" in saved_names and not Handler.requests)
+    with zipfile.ZipFile(single["path"]) as zf:
+        out["单选导出只保存所选日志，空选不生成文件"] = (
+            zf.namelist() == ["evo_logs/recording.log"] and not refused["ok"]
+            and len(list(folder.iterdir())) == 2 and not Handler.requests)
     return out
 
 
@@ -439,7 +496,7 @@ def fetch_checks():
 
     def download(_code, dest, _local):
         with zipfile.ZipFile(dest, "w") as zf:
-            for name in ("packs.log", "packs.log.1", "packs.log.rotating"):
+            for name in ("packs.log", "packs.log.1", "packs.log.rotating", "recording.log", "recording.log.3"):
                 zf.writestr(f"evo_logs/{name}", "2026-12-10 01:00:00 开箱已确认\n")
         return True
 
@@ -447,8 +504,9 @@ def fetch_checks():
         with mock.patch.object(fetch_logs, "download", side_effect=download), \
              mock.patch.object(sys, "argv", ["fetch_logs.py", "K7Q2F9", "--out", folder]):
             fetch_logs.main()
-        out["开发者下载工具解压开箱日志与轮换备份，跳过轮换中的临时文件"] = (
-            sorted(p.name for p in (Path(folder) / "evo_logs").iterdir()) == ["packs.log", "packs.log.1"])
+        out["开发者下载工具解压开箱、录屏日志与轮换备份，跳过轮换中的临时文件"] = (
+            sorted(p.name for p in (Path(folder) / "evo_logs").iterdir()) ==
+            ["packs.log", "packs.log.1", "recording.log", "recording.log.3"])
     return out
 
 

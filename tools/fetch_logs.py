@@ -23,7 +23,7 @@ BUCKET = "evo-logs"
 CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # 同 server/stats/logs.js
 CODE = re.compile(f"^[{CODE_CHARS}]{{6}}$")
 STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
-LOG_NAME = r"(?:evo|packs)\.log(?:\.[0-9]+)?"
+LOG_NAME = r"(?:evo|recording|packs)\.log(?:\.[0-9]+)?"
 
 
 def normalize(code):

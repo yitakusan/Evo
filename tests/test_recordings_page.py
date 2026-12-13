@@ -1206,9 +1206,10 @@ def main():
         for key in ("recording_enabled", panel_recordings.CHECK_KEY, "recording_size", "recording_fps",
                     "recording_quality", "recording_kbps", "recording_codec", "recording_limit_gb", "recording_audio_source", "recording_mic",
                     "recording_mic_volume", "recording_mode", "recording_highlights", "recording_keep_rules",
-                    "recording_audio_device", "recording_mic_device"):
+                    "recording_audio_device", "recording_mic_device", "recording_audio_apps",
+                    "recording_audio_split"):
             app_settings.set_value(key, None)
-        panel_recordings.PLAYBACK_DEVICES = panel_recordings.MICROPHONES = None
+        panel_recordings.PLAYBACK_DEVICES = panel_recordings.MICROPHONES = panel_recordings.AUDIO_APPS = None
 
 
 def section(raw):
@@ -1763,6 +1764,51 @@ def settings_checks(client, token, base):
             said.startswith("status:保存了") and app_settings.get("recording_audio_device") is None)
         _, said = note(client, "/settings/recording/quality", {**good, "audio_source": "everything"}, token)
         out["声音乱填的不保存"] = said.startswith("alert:没保存") and app_settings.get("recording_audio_source") == "system"
+        # 多音轨（2026-12-10 用户要的，12-11 改成声音下面单独一个勾、不勾时软件列表收起来）：假装开过声音的有四个软件
+        audio_apps = [{"exe": "discord.exe", "name": "Discord", "playing": True}, {"exe": "kook.exe", "name": "KOOK", "playing": True},
+                      {"exe": "cloudmusic.exe", "name": "cloudmusic", "playing": False}, {"exe": "qq.exe", "name": "QQ", "playing": False}]
+        panel_recordings.AUDIO_APPS = lambda: list(audio_apps)
+        box = section(client.get("/settings").get_data(as_text=True))
+        out["没勾多音轨（默认）：声音还是两档；有'多音轨'那个勾、没勾着，软件列表收着"] = (
+            'value="apps"' not in box and 'name="split_apps" value="1" id="rec-split"' in box
+            and re.search(r'id="rec-split"[^>]*checked', box) is None
+            and re.search(r'id="rec-apps-pick"[^>]*hidden', box) is not None)
+        shown = {"apps_shown": "1", "split_apps": "1"}
+        box, said = note(client, "/settings/recording/quality", {**good, **shown, "audio_source": "game",
+                                                                  "audio_apps": ["kook.exe", "discord.exe"]}, token)
+        pick = re.findall(r'<div id="rec-apps-pick"[^>]*>.*?</div>\s*</div>', box, re.S)
+        pick = pick[0] if pick else ""
+        chips = re.findall(r'name="audio_apps" value="([^"]+)"\s*(checked)?>\s*<span>([^<]*)</span>', pick)
+        out[f"勾上多音轨、勾 KOOK 和 Discord：存下（按勾的先后），软件列表展开、列出四个、勾着两个（{said}，{chips}）"] = (
+            said.startswith("status:保存了") and app_settings.get("recording_audio_split") is True
+            and app_settings.get("recording_audio_apps") == [{"exe": "kook.exe", "name": "KOOK"}, {"exe": "discord.exe", "name": "Discord"}]
+            and re.search(r'id="rec-split"[^>]*checked', box) is not None
+            and re.search(r'id="rec-apps-pick"[^>]*hidden', box) is None
+            and 'data-max="3"' in box and "最多选 3 个" in pick
+            and chips == [("discord.exe", "checked", "Discord"), ("kook.exe", "checked", "KOOK"),
+                          ("cloudmusic.exe", "", "cloudmusic"), ("qq.exe", "", "QQ")])
+        _, said = note(client, "/settings/recording/quality", {**good, **shown, "audio_source": "game",
+                                                               "audio_apps": ["kook.exe", "discord.exe", "qq.exe", "cloudmusic.exe"]}, token)
+        _, said2 = note(client, "/settings/recording/quality", {**good, **shown, "audio_source": "game", "audio_apps": ["evil.exe"]}, token)
+        out[f"勾了 4 个、勾了没列出来的：不保存（{said}，{said2}）"] = (
+            said.startswith("alert:没保存") and said2.startswith("alert:没保存") and len(app_settings.get("recording_audio_apps")) == 2)
+        audio_apps.pop(1)  # KOOK 关了
+        box = section(client.get("/settings").get_data(as_text=True))
+        _, said = note(client, "/settings/recording/quality", {**good, **shown, "audio_source": "game",
+                                                               "audio_apps": ["kook.exe", "discord.exe"]}, token)
+        out[f"选过的软件现在没开着：照样列出来、勾着（写'现在没开着'），再保存也存得上（{said}）"] = (
+            'value="kook.exe" checked>' in box and "KOOK（现在没开着）" in box and said.startswith("status:保存了")
+            and app_settings.get("recording_audio_apps")[0] == {"exe": "kook.exe", "name": "KOOK"})
+        box, said = note(client, "/settings/recording/quality", {**good, "apps_shown": "1", "audio_source": "game",
+                                                                 "audio_apps": ["kook.exe"]}, token)
+        out[f"取消多音轨：设置里记成没勾，选的软件留着（下次勾上还是它们），软件列表收起来（{said}）"] = (
+            said.startswith("status:保存了") and app_settings.get("recording_audio_split") is None
+            and app_settings.get("recording_audio_apps") == [{"exe": "kook.exe", "name": "KOOK"}]
+            and re.search(r'id="rec-apps-pick"[^>]*hidden', box) is not None)
+        audio_apps.clear()
+        box = section(client.get("/settings").get_data(as_text=True))
+        out["一个开过声音的软件都没有：写着先打开语音、音乐软件放一下声音"] = "现在没有开过声音的软件" in box
+        panel_recordings.AUDIO_APPS = None
         box, said = note(client, "/settings/recording/mic", {"on": "1"}, token)
         mic_switch = re.findall(r'<button type="submit" class="switch"[^>]*aria-labelledby="rec-mic-name"', box)
         out[f"打开录麦克风：开关是开着的，下面不另写结果（{said or '没写'}）"] = (

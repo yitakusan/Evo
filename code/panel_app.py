@@ -35,6 +35,7 @@ import app_settings
 import autostart
 import calibration
 import data_move
+import evo_logging
 import evo_usage
 import daily_review
 import fortune
@@ -49,6 +50,7 @@ import old_data
 import panel_account
 import panel_common
 import panel_data
+import panel_errors
 import panel_esports
 import panel_feedback
 import panel_game_accounts
@@ -326,6 +328,7 @@ app.secret_key = secrets.token_hex(16)  # 每次启动随机生成，用于页�
 app.config["TOKEN"] = secrets.token_urlsafe(16)  # 修改、删除时要带上的口令
 app.config["DB"] = storage.DB_PATH
 panel_common.app = app
+panel_errors.register(app)
 if panel_cloud is not None:
     app.register_blueprint(panel_cloud.bp)  # 账户页"微信小程序"：绑定、解绑、立即同步（panel_cloud.py）
 app.register_blueprint(panel_seasons.bp)  # 数据页的「赛季」标签：录入历史赛季数据（panel_seasons.py）
@@ -383,7 +386,7 @@ def security_checks():
         abort(403)
     # 正在搬数据文件夹（data_move.py）：这时改的东西会留在旧位置、被删掉，所以先不让改。
     # 页面在后台报的使用时长（匿名统计）、读赞助位清单不提示，悄悄丢掉
-    if request.method == "POST" and data_move.busy() and request.endpoint in ("settings.telemetry_activity", "promo.refresh"):
+    if request.method == "POST" and data_move.busy() and request.endpoint in ("settings.telemetry_activity", "promo.refresh", "page_error"):
         return "", 204
     if request.method == "POST" and data_move.busy():
         text = "正在搬数据文件夹，搬完 Evo 会重新打开，到时候再改。"
@@ -1440,6 +1443,7 @@ def main():
               f"{PANEL_PORTS.start}–{PANEL_PORTS.stop - 1} 里挑一个空闲的。")
         return 1
 
+    evo_logging.setup_logging(paths.LOG_DIR)  # 单独运行面板时没有托盘初始化日志
     app.config["DB"] = args.db
     notice_center.request_open()  # 单独打开面板也算新开窗口：第一页弹公告卡片（同从托盘打开）
     url = f"http://127.0.0.1:{port}/"

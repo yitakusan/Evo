@@ -7,6 +7,43 @@
 <title>{% block title %}Evo{% endblock %}</title>
 <link rel="icon" href="{{ url_for('app_icon') }}">
 <script>
+  // 在其他脚本运行前安装。只向本机发送，去掉 URL 参数，不读取页面内容。
+  (function () {
+    var remaining = 10;
+    function report(kind, message, source, line, column, error) {
+      if (remaining <= 0) return;
+      remaining--;
+      try {
+        var location = String(source || "").split(/[?#]/)[0].split("/").pop();
+        if (line) location += ":" + line + ":" + column;
+        if (error && error.stack) {
+          var frames = String(error.stack).split("\n").slice(1, 5);
+          location += " " + frames.map(function (frame) {
+            return frame.replace(/https?:\/\/[^\s)]+/g, function (url) {
+              return url.split(/[?#]/)[0].split("/").pop();
+            });
+          }).join(" ");
+        }
+        var body = new URLSearchParams({
+          token: {{ token|tojson }}, page: {{ request.endpoint|tojson }}, kind: kind,
+          message: String(message).slice(0, 400), location: location.slice(0, 600)
+        });
+        fetch({{ url_for('page_error')|tojson }}, {
+          method: "POST", body: body, mode: "same-origin", keepalive: true
+        }).catch(function () {});
+      } catch (_) {} // 日志本身出错不能再触发一次上报
+    }
+    window.onerror = function (message, source, line, column, error) {
+      report("onerror", message, source, line, column, error);
+    };
+    window.addEventListener("unhandledrejection", function (event) {
+      var reason = event.reason;
+      report("unhandledrejection", reason instanceof Error ? reason.message :
+        (typeof reason === "string" ? reason : "Promise rejected"), "", 0, 0, reason);
+    });
+  })();
+</script>
+<script>
   // 主题：记住上次的选择；没选过就跟随系统的深浅色
   (function () {
     var theme = null;

@@ -1,6 +1,6 @@
 """设置页「发送日志」/「导出日志文件」（send_logs.py、面板的 /settings/send-logs、/settings/save-logs）。不用截图，不联网：统计服务器由本机的小服务器冒充。
 
-- 打包：带上 evo.log、packs.log 和轮换备份，路径里的 Windows 用户名换成 ***；info.txt / info.json 有版本、系统、
+- 打包：主日志、录屏和开箱日志及轮换备份按整条倒序，路径里的 Windows 用户名换成 ***；info.txt / info.json 有版本、系统、
   显卡、显示器、Apex 视频设置、几项设置（Mirror酱 的 CDK、匿名编号、设备编号、关注的主播不带；OBS 的连接密码这类键名像密码的项，
   嵌套的也算，只留设没设）；写了问题描述才有 feedback.txt；太大时从最旧的日志开始丢
 - 发出去：POST /v1/logs，类型是 application/zip、带版本号，内容就是压缩包；回短码。发得太频繁（429）、太大（413）、
@@ -245,6 +245,45 @@ def pack_checks(info):
         out["一键本地导出不受上传大小限制，所有模块和旧备份都保留"] = {
             "evo_logs/evo.log.3", "evo_logs/packs.log.3", "evo_logs/recording.log.1",
             "info.json", "info.txt", *obs_names} <= set(zf.namelist())
+    return out
+
+
+def layout_checks():
+    """上传和本地保存使用同一份排版，原文件、OBS 诊断格式和去重指纹不受影响。"""
+    out = {}
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        original = {}
+        for module in ("evo", "recording", "packs"):
+            for suffix in ("", ".1"):
+                name = f"{module}.log{suffix}"
+                ms = ".123" if module == "packs" else ""
+                raw = (f"2026-12-17 08:00:00{ms} 之前\n"
+                       f"2026-12-17 08:00:01{ms} 最新\n  C:\\Users\\测试用户名\\file.py\n")
+                original[name] = raw.encode()
+                (root / name).write_bytes(original[name])
+        obs = root / "obs-studio"
+        native = "2026-12-17 08:00:00 开始\n2026-12-17 08:00:01 结束\n"
+        for sub in ("logs", "crashes"):
+            (obs / sub).mkdir(parents=True)
+            (obs / sub / "obs.txt").write_bytes(native.encode())
+        logs = send_logs.log_files(root)
+        before = send_logs.content_fingerprint(logs, [])
+        for upload, action in ((False, "本地导出"), (True, "发送和反馈")):
+            data, files = send_logs.build_zip(log_dir=root, obs_folder=obs, modules=["evo", "recording", "packs", "obs"],
+                                              for_upload=upload)
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                packed = {name: zf.read(f"evo_logs/{name}").decode() for name in original}
+                out[f"{action}：三种日志和备份最新一条在前，续行跟随并脱敏，清单大小与实际字节数一致"] = all(
+                    text.startswith("2026-12-17 08:00:01") and text.endswith("之前\n")
+                    and "最新\n  C:\\Users\\***\\file.py\n" in text and dict(files)[name] == len(text.encode())
+                    for name, text in packed.items())
+                out[f"{action}：开箱毫秒保留，OBS 和崩溃报告保持原生格式"] = (
+                    "08:00:01.123  │  最新" in packed["packs.log"]
+                    and all(zf.read(f"obs_{sub}/obs.txt") == native.encode() for sub in ("logs", "crashes")))
+        out["原始日志和去重指纹不变"] = (
+            all((root / name).read_bytes() == raw for name, raw in original.items())
+            and send_logs.content_fingerprint(logs, []) == before)
     return out
 
 
@@ -500,13 +539,16 @@ def fetch_checks(info):
         logs = folder / "source"
         logs.mkdir()
         (logs / "evo.log.1").write_text(old + "\n", encoding="utf-8")
-        (logs / "evo.log").write_text(new + "\n", encoding="utf-8")
+        (logs / "evo.log").write_text(new + "\n2026-12-10 10:06:00 结束\n", encoding="utf-8")
         data, _ = send_logs.build_zip(log_dir=logs, info=info, obs_folder=folder / "no-obs")
         with zipfile.ZipFile(io.BytesIO(data)) as zipped:
             zipped.extractall(folder)
         with mock.patch("sys.stdout", new_callable=io.StringIO) as output:
             fetch_logs.report(folder)
         text = output.getvalue()
+        out["日志下载工具：原日志和倒排后的副本起止时间相同"] = (
+            fetch_logs.time_range(folder / "evo_logs" / "evo.log") == fetch_logs.time_range(logs / "evo.log")
+            == ("2026-12-10 10:05:00", "2026-12-10 10:06:00"))
         out["试录摘要跟着 evo.log 导出；开发工具列出轮换日志和当前日志里的结果"] = (
             old in text and new in text and text.index(old) < text.index(new))
 
@@ -535,6 +577,7 @@ def main():
     try:
         checks, info = info_checks()
         checks.update(pack_checks(info))
+        checks.update(layout_checks())
         checks.update(upload_checks(base))
         checks.update(desktop_checks())
         checks.update(panel_checks(base))

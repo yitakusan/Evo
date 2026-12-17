@@ -71,9 +71,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     requests = []  # 收到的请求：(路径, 请求头)
     status = 200
     body = json.dumps(answer()).encode("utf-8")
+    entered = None
+    release = None
 
     def do_GET(self):  # noqa: N802
         self.requests.append((self.path, dict(self.headers)))
+        entered, release = self.entered, self.release
+        if entered is not None:
+            entered.set()
+        if release is not None:
+            release.wait(10)
         data = self.body if self.status == 200 else b'{"ok": false, "error": "no key"}'
         self.send_response(self.status)
         self.send_header("Content-Type", "application/json")
@@ -230,6 +237,67 @@ def checks():
     schedule_checks(out, client, overview, refresh)
     fill_checks(out, client)
 
+    # ---- 并发刷新不持锁且合并请求 ----
+    entered, release = threading.Event(), threading.Event()
+    Handler.requests.clear()
+    Handler.entered, Handler.release = entered, release
+    lock_free = False
+    results = []
+    threads = []
+    try:
+        leader = threading.Thread(target=lambda: results.append(map_rotation.fetch()))
+        leader.start()
+        threads.append(leader)
+        if entered.wait(5):
+            lock_free = map_rotation._lock.acquire(blocking=False)
+            if lock_free:
+                map_rotation._lock.release()
+            for _ in range(3):
+                t = threading.Thread(target=lambda: results.append(map_rotation.fetch()))
+                t.start()
+                threads.append(t)
+            time.sleep(0.05)
+    finally:
+        release.set()
+        for t in threads:
+            t.join(5)
+        Handler.entered = Handler.release = None
+    tmps = list(map_rotation.CACHE_PATH.parent.glob(f"{map_rotation.CACHE_PATH.name}*.tmp"))
+    out["网络阻塞期间不持锁"] = lock_free
+    out["并发刷新合并为单次请求、返回独立副本且无临时文件残留"] = (
+        len(Handler.requests) == 1 and len(results) == 4
+        and all(r == {"ok": True, "error": None} for r in results)
+        and len({id(r) for r in results}) == 4 and not tmps)
+
+    saved_before = map_rotation.CACHE_PATH.read_text(encoding="utf-8")
+    entered, release = threading.Event(), threading.Event()
+    Handler.requests.clear()
+    Handler.status = 503
+    Handler.entered, Handler.release = entered, release
+    err_results = []
+    err_threads = []
+    try:
+        leader = threading.Thread(target=lambda: err_results.append(map_rotation.fetch()))
+        leader.start()
+        err_threads.append(leader)
+        if entered.wait(5):
+            for _ in range(3):
+                t = threading.Thread(target=lambda: err_results.append(map_rotation.fetch()))
+                t.start()
+                err_threads.append(t)
+            time.sleep(0.05)
+    finally:
+        release.set()
+        for t in err_threads:
+            t.join(5)
+        Handler.entered = Handler.release = None
+        Handler.status = 200
+    recovered = map_rotation.fetch()
+    out["并发异常不死锁、不覆盖有效缓存且后续刷新正常恢复"] = (
+        all(not t.is_alive() for t in err_threads) and len(Handler.requests) == 2
+        and len(err_results) == 4 and all(r["ok"] is False and "503" in r["error"] for r in err_results)
+        and map_rotation.CACHE_PATH.read_text(encoding="utf-8") == saved_before and recovered == {"ok": True, "error": None})
+
     # ---- 不要了、设置页的开关 ----
     settings = client.get("/settings").get_data(as_text=True)
     out["打开以后设置页的开关是开的"] = re.search(r'id="maps-name">.*?aria-checked="true"', settings, re.S) is not None
@@ -315,19 +383,40 @@ def schedule_checks(out, client, overview, refresh):
         map_rotation.schedule_view({"offset": 0, "modes": {}, "schedule": {}}, now=NOW) is None
         and map_rotation.schedule_view(None) is None)
 
-    # 页面上（用真实时间）
-    real = int(time.time())
-    Handler.body = json.dumps({**answer(now=real), "schedule": schedule(real)}).encode("utf-8")
-    result = refresh()
-    html = result["html"]
-    tabs = re.findall(r'<button type="button" class="sched-tab" role="tab"[^>]*aria-selected="(true|false)"[^>]*>([^<]+)', html)
-    out["页面上：卡片标题右边有\"48 小时时间表\"按钮，点开是弹窗（今天、明天、后天三个标签，第一个选中）"] = (
-        result["ok"] and re.search(r'data-maps-sched-open aria-haspopup="dialog">.*?48 小时时间表', html, re.S) is not None
-        and '<dialog class="dialog maps-sched-dialog" id="maps-sched"' in html and 'role="tablist"' in html
-        and [(sel, text.strip()) for sel, text in tabs] == [("true", "今天"), ("false", "明天"), ("false", "后天")]
-        and html.count('role="tabpanel"') == 3 and html.count(" hidden>") >= 2)
-    out["弹窗里：明天这个时候、按现在的轮换规律推算；不写\"以后的先不排\"（用户要求）"] = (
-        "明天这个时候" in html and "按现在的轮换规律推算" in html and "先不排" not in html and "48 小时以后" not in html)
+    # 页面上（用真实时间：页面按电脑现在的时间画）。赛季表换成测试自己的：用 config/seasons.json 的话，
+    # 离 Split 2、赛季结束不到 48 小时的那两天时间表会被截断（本来就该这样），测试过不过就看今天是几号
+    import seasons
+
+    def tab_list(html):
+        tabs = re.findall(r'<button type="button" class="sched-tab" role="tab"[^>]*aria-selected="(true|false)"[^>]*>([^<]+)', html)
+        return [(sel, text.strip()) for sel, text in tabs]
+
+    real_meta = seasons.SEASON_META
+    try:
+        seasons.SEASON_META = {}  # 48 小时内没有换赛段
+        real = int(time.time())
+        Handler.body = json.dumps({**answer(now=real), "schedule": schedule(real)}).encode("utf-8")
+        result = refresh()
+        html = result["html"]
+        out["页面上：卡片标题右边有\"48 小时时间表\"按钮，点开是弹窗（今天、明天、后天三个标签，第一个选中）"] = (
+            result["ok"] and re.search(r'data-maps-sched-open aria-haspopup="dialog">.*?48 小时时间表', html, re.S) is not None
+            and '<dialog class="dialog maps-sched-dialog" id="maps-sched"' in html and 'role="tablist"' in html
+            and tab_list(html) == [("true", "今天"), ("false", "明天"), ("false", "后天")]
+            and html.count('role="tabpanel"') == 3 and html.count(" hidden>") >= 2)
+        out["弹窗里：明天这个时候、按现在的轮换规律推算；不写\"以后的先不排\"（用户要求）"] = (
+            "明天这个时候" in html and "按现在的轮换规律推算" in html and "先不排" not in html and "48 小时以后" not in html)
+
+        # 20 小时后 Split 2 开始（2026-12-14 发版前碰上的：12-15 18:00Z 开始，前一天测试就过不了）
+        seasons.SEASON_META = {31: {"start": 1, "split2_start": real + SKEW + 20 * 3600, "end": None}}
+        cut_html = refresh()["html"]
+        cut_tabs = tab_list(cut_html)
+        out["页面上：20 小时后 Split 2 开始：只排到那一刻（一两页），不写\"明天这个时候\"，底下写明之后可能换图"] = (
+            1 <= len(cut_tabs) <= 2 and cut_tabs == [("true", "今天"), ("false", "明天")][:len(cut_tabs)]
+            and cut_html.count('role="tabpanel"') == len(cut_tabs) and "明天这个时候" not in cut_html
+            and re.search(r'按现在的轮换规律推算，不是官方时间表。<span class="num">[^<]+</span> 排位 Split 2 开始，之后可能换图',
+                          cut_html) is not None)
+    finally:
+        seasons.SEASON_META = real_meta
     out["每一块写地图名和起止时间（读屏能读到），按地图上色"] = (
         re.search(r'<li class="sched-blk c\d[^"]*" style="top: [\d.]+px; height: [\d.]+px"[^>]*><b>风暴点</b> '
                   r'<span class="num">\d\d:\d\d–\d\d:\d\d</span></li>', html) is not None)

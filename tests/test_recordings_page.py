@@ -21,6 +21,7 @@
   那几局的 id 回给页面（dry=1），确认时只删这几个 id（预览以后刚录完的一局不会被删）；收藏的（整局旁边的 .favorite 文件）
   和快速剪辑不删，跳过的在话里写清有几个、多大；日期不对、没先看一遍的不删；只删录像文件，数据库里的战绩不动
 - 战绩页：有录像的局多一个"看录像"按钮，指到那个录像；没录像的局没有
+- 手动刷新（matches.html、_page_refresh.html）：战绩页、录像列表为空时也能刷新；录像页的刷新跟标题在一行；点了图标转圈
 - 设置页"录像"一栏（假的 ffmpeg 和编码器检测）：没有 ffmpeg 时整栏不显示、打不开（正式版）；配置里只有一种格式时不显示编码格式；
   H.264、AV1 两种（2026-11-26 加回 AV1）：显卡编不了的 AV1 不能选、不保存，编得了的能选、保存；页面脚本问 WebView2 放不放得了 AV1；
   加回 AV1 以前检测的结果里没有 AV1：重新检测；
@@ -28,6 +29,8 @@
   音量滑块（松手保存、范围）、测试麦克风（假的麦克风：录的时候有音量、录完取得回 WAV、正在录时不能再点、麦克风用不了时说原因）；
   估一局多大；硬盘上限的范围；
   保存位置（不是完整路径、在程序文件夹里的不行，填的留在输入框里；换了以后说原来的录像还在哪；改回默认）；关掉
+
+- 模板拆成了这些片段（只改其中某个片段时，run_all --quick 靠这一行认出来要跑这组）：`_recordings_watch_edit.html`、`_recordings_watch_clips.html`、`_recordings_watch_edit_render.html`、`_recordings_watch_edit_preview.html`、`_recordings_watch_edit_drag.html`、`_recordings_watch_edit_keys.html`
 
 运行：python tests/test_recordings_page.py
 """
@@ -48,9 +51,11 @@ from unittest import mock
 from urllib.parse import unquote, urlencode
 
 from fake_game import report  # 要在项目代码之前导入（设置临时数据文件夹）
+from _bootstrap import panel_css
 
 import app_settings
 import panel_app
+import panel_matches
 import obs_engine
 import panel_recordings
 import recorder
@@ -298,6 +303,70 @@ def clip_checks(client, token, base, conn):
             links = panel_recordings.match_links([{"match_id": match}, {"match_id": lonely}])
         out[f"战绩页的'看录像'：有整局去整局，只有高光去第一段（{links}）"] = (
             links.get(match) == fid and links.get(lonely) == f"{a1.parent.name}/{a1.stem}")
+
+        def mark(mid, state="1", **fields):
+            return client.post(f"/matches/{mid}/favorite", data={"token": token, "favorite": state, **fields}).get_json()
+
+        with mock.patch.object(recorder, "library_lock", side_effect=PermissionError):
+            warning = mark(match)["warning"]
+        out["录像目录忙时提示单独重试，战绩仍已收藏"] = (
+            "录像收藏失败" in warning and storage.get_match(conn, match)["favorite"] and not recorder.is_favorite(full))
+        out["收藏战绩保护对应整局和高光，不影响别局"] = (
+            not mark(match)["warning"] and recorder.kept(full) and recorder.kept(c1) and not recorder.kept(a1))
+        out["自动收藏在确认前不改任何星标"] = (
+            mark(match, "0").get("confirm") == fid and storage.get_match(conn, match)["favorite"]
+            and recorder.favorite_owner(full) == match)
+        out["只有高光也按整组收藏，取消战绩收藏时可保留录像收藏"] = (
+            not mark(lonely)["warning"] and recorder.is_favorite(alone) and recorder.kept(a1)
+            and not mark(match, "0", recording="keep", video=fid)["warning"]
+            and recorder.is_favorite(full) and not storage.get_match(conn, match)["favorite"])
+        out["明确保留变为手动收藏，以后取消战绩不再询问"] = (
+            recorder.favorite_owner(full) is None and not mark(match)["warning"]
+            and mark(match, "0").get("kept") == fid and recorder.kept(full))
+        out["录像不匹配时不取消任何录像收藏"] = (
+            mark(lonely, "0", recording="remove", video=fid)["warning"]
+            and recorder.is_favorite(full) and recorder.is_favorite(alone))
+        out["同时取消收藏只去掉保护，保留高光文件和战绩"] = (
+            not mark(lonely)["warning"] and not mark(lonely, "0", recording="remove", video=links[lonely])["warning"]
+            and not recorder.kept(a1) and a1.is_file() and not storage.get_match(conn, lonely)["favorite"])
+
+        def video_mark(value):
+            return client.post("/recordings/favorite", data={"token": token, "g": fid, "favorite": value,
+                               "next": "/recordings?favorites=1"}, follow_redirects=True).get_data(as_text=True)
+
+        def shortcut(value, mid=match):
+            return client.post("/recordings/favorite/match", data={
+                "token": token, "g": fid, "favorite": value, "match_id": mid}).status_code
+
+        video_mark("0")
+        note = video_mark("1")
+        out["手动收藏录像只提示一次，不自动改战绩"] = (
+            "同时收藏战绩" in note and note.index('id="favorite-note"') > note.index("</main>")
+            and not storage.get_match(conn, match)["favorite"]
+            and "同时收藏战绩" not in client.get("/recordings").get_data(as_text=True))
+        out["快捷收藏核对战绩，收藏后不再重复提示"] = (
+            shortcut("1", lonely) == 409 and shortcut("1") == 204 and storage.get_match(conn, match)["favorite"]
+            and "同时收藏战绩" not in video_mark("1"))
+        out["在只看收藏里取消录像，战绩保留到主动点击快捷操作"] = (
+            "同时取消战绩收藏" in video_mark("0") and storage.get_match(conn, match)["favorite"]
+            and shortcut("1") == 409 and shortcut("0") == 204 and not storage.get_match(conn, match)["favorite"]
+            and not recorder.is_favorite(full))
+        full.with_suffix(".favorite").touch()
+        out["旧空标记按手动收藏保护，即使过期弹窗要求移除也保留"] = (
+            not mark(match)["warning"] and mark(match, "0", recording="remove", video=fid).get("kept") == fid
+            and recorder.kept(full) and full.with_suffix(".favorite").stat().st_size == 0)
+        video_mark("0")
+        mark(match)
+        real_lock = recorder.library_lock
+
+        def turned_manual(video):  # 看过标记以后、拿到锁以前，录像页那边转成了手动收藏
+            recorder.set_favorite(full, True)
+            return real_lock(video)
+
+        with mock.patch.object(recorder, "library_lock", turned_manual):
+            raced = mark(match, "0", recording="remove", video=fid)
+        out["拿到锁以前被转成手动收藏：在锁里看出来，不移除，说了原因"] = (
+            bool(raced["warning"]) and recorder.is_favorite(full) and recorder.favorite_owner(full) is None)
 
         raw = client.get("/recordings/watch", query_string={"v": fid}).get_data(as_text=True)
         strip = (re.findall(r'<section class="rec-clips".*?</section>', raw, re.S) or [""])[0]
@@ -924,7 +993,7 @@ def filter_match_checks(client, token, base, conn):
     base = own_folder("evo-rec-filtermatch-")
     times = {"新": NOW - timedelta(hours=2), "十": NOW - timedelta(days=10), "二十": NOW - timedelta(days=20),
              "四十": NOW - timedelta(days=40)}
-    videos, ids = [], {}
+    videos, ids, match_ids = [], {}, {}
     try:
         for name, when, legend, mode, place in (("新", times["新"], "班加罗尔", "pubs", "残月"),
                                                ("十", times["十"], "恶灵", "ranked", "奥林匹斯"),
@@ -932,8 +1001,9 @@ def filter_match_checks(client, token, base, conn):
                                                ("四十", times["四十"], "班加罗尔", "wildcard", "残月")):
             video = make_recording(base, when, f"筛选_{legend}", 300, legend=legend)
             videos.append(video)
-            storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{when + timedelta(seconds=290):%Y-%m-%d %H:%M:%S}",
-                                        "placement": 5, "mode": mode, "map": place, "legend": legend})
+            match_ids[name] = storage.insert_match(conn, {
+                "player_name": "Me", "ended_at": f"{when + timedelta(seconds=290):%Y-%m-%d %H:%M:%S}",
+                "placement": 5, "mode": mode, "map": place, "legend": legend})
             ids[name] = f"{video.parent.name}/{video.stem}"
 
         raw = client.get("/recordings").get_data(as_text=True)
@@ -979,6 +1049,14 @@ def filter_match_checks(client, token, base, conn):
             and '<option value="恶灵" selected>' in raw
             and f'from={day}' in raw.replace("&amp;", "&") and "type=clips" in raw
             and f"days=7" in raw and f"legend=%E6%81%B6%E7%81%B5" in raw)
+
+        # 战绩页手动改过传奇（录像旁边记的是录的时候认出的，认错了）：录像按改后的显示、筛选；没手动改过的照旧以录像记的为准
+        storage.update_match(conn, match_ids["新"], {"legend": "恶灵", "edited": "legend"})
+        storage.update_match(conn, match_ids["四十"], {"legend": "恶灵"})
+        fixed = card_groups(client.get("/recordings", query_string={"legend": "恶灵"}).get_data(as_text=True))
+        old = card_groups(client.get("/recordings", query_string={"legend": "班加罗尔"}).get_data(as_text=True))
+        out["战绩页手动改过传奇：录像按改后的传奇显示和筛选；没手动改过的照旧用录像记的"] = (
+            ids["新"] in fixed and ids["新"] not in old and ids["四十"] in old and ids["四十"] not in fixed)
     finally:
         remove(*videos)
         drop_folder()
@@ -1073,6 +1151,11 @@ def right_click_checks(client, token, base):
             bool(menu) and 'role="menuitem"' in menu[0] and 'aria-label="删除这个录像"' in menu[0]
             and 'e.key === "Escape"' in raw and 'addEventListener("contextmenu"' in raw
             and '"scroll"' in raw and '"resize"' in raw)
+        out["右键菜单：\"打开文件所在位置\"走 recordings.show，带着这张卡片的视频 id；卡片右上角\"…\"打开同一个菜单"] = (
+            bool(menu) and 'data-act="show"' in menu[0] and "打开文件所在位置" in menu[0]
+            and f'data-video="{html.escape(gid)}"' in raw
+            and re.search(r'<form method="post" action="/recordings/show" id="rec-show-file" hidden>', raw) is not None
+            and 'class="rec-more" hidden aria-haspopup="menu"' in raw and 'aria-controls="rec-menu"' in raw)
         out["右键删除要二次确认：弹窗里写文件名、多大、不能恢复；确认以后提交到原来的删除接口（一局全删）"] = (
             'id="rec-del-dialog"' in raw and 'id="rec-del-form"' in raw
             and 'action="/recordings/delete-many"' in raw
@@ -1312,6 +1395,183 @@ def mic_test_checks(client, token):
     return out
 
 
+def trial_recording_checks(client, token):
+    """试录走真实的面板路由和后台流程，只换掉 OBS 和系统采样。"""
+    import game_detect
+
+    out, chosen, cancelled = {}, [], []
+    release = threading.Event()
+    settings = {**app_settings.load(), "recording_enabled": False, "recording_strategy": "evo",
+                "recording_source": "desktop", "recording_fps": 60}
+    watch = mock.Mock()
+    watch.text.return_value = "电脑：可用内存 8.0 GB；内置 OBS：CPU 3% 个核"
+
+    class FakeRecording:
+        lost = False
+
+        def __init__(self, ffmpeg, options, folder, log, rules, settings=None, **kwargs):
+            self.options, self.folder, self.settings = options, Path(folder), settings
+
+        def start(self, pid):
+            chosen.append((pid, self.options, self.settings, self.folder))
+            if not release.wait(3):
+                raise RuntimeError("测试未放行")
+            if self.settings and self.settings.get("recording_obs", {}).get("port") == 4444:
+                raise recorder.RecordingUnavailable("OBS 已经在录了")
+
+        def poll(self):
+            pass
+
+        def finish(self):
+            video = self.folder / "test.mp4"
+            video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\0" * 100)
+            recorder.write_sidecar(video, {"duration": 10.0, "size": [1280, 720], "encoder": "h264_texture_amf"})
+            return video
+
+        def abort(self):
+            cancelled.append(self.folder)
+
+    url = "/settings/recording/test"
+    video_url = "/settings/recording/test-video"
+
+    stop_url = url + "/stop"
+
+    def wait_state(*expected):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = client.get(url).get_json()
+            if state and state["state"] in expected:
+                return state
+            time.sleep(0.02)
+        return {}
+
+    with (tempfile.TemporaryDirectory() as tmp,
+          mock.patch.object(panel_recordings, "RECORD_TEST_DIR", Path(tmp), create=True),
+          mock.patch.object(panel_recordings, "recording_test", panel_recordings.RecordingTest()),
+          mock.patch.object(app_settings, "load", side_effect=lambda: settings.copy()),
+          mock.patch.object(game_detect, "processes", return_value=[(123, "r5apex.exe")]),
+          mock.patch.object(recorder, "find_ffmpeg",
+                            mock.create_autospec(panel_recordings._REAL_FIND_FFMPEG, return_value="ffmpeg.exe")),
+          mock.patch.object(obs_engine, "EmbeddedRecording", FakeRecording),
+          mock.patch.object(obs_engine.obs_control, "ObsRecording", FakeRecording),
+          mock.patch.object(obs_engine.system_load, "Watch", return_value=watch),
+          mock.patch.object(panel_recordings.log, "info") as log):
+        box = section(client.get("/settings").get_data(as_text=True))
+        first = client.post(url, data={"token": token})
+        out["试录路由已接入设置页"] = first.status_code == 200 and 'id="rec-test-button"' in box
+        if first.status_code != 200:
+            return out
+        try:
+            preparing = client.get(url).get_json()
+            duplicate = client.post(url, data={"token": token}).get_json()
+            forbidden = client.post(url).status_code
+            before = client.get(video_url).status_code
+        finally:
+            release.set()
+        recording = wait_state("recording")
+        time.sleep(0.15)
+        still_recording = client.get(url).get_json()
+        unauthorized_stop = client.post(stop_url, data={"keep": "1"}).status_code
+        stopped = client.post(stop_url, data={"token": token, "keep": "1"}).get_json() or {}
+        first_done = wait_state("done", "error")
+        out["试录等待手动停止，提供已录时间，停止接口校验口令"] = (
+            recording.get("state") == still_recording.get("state") == "recording"
+            and still_recording.get("elapsed", -1) > 0 and unauthorized_stop == 403 and stopped.get("ok") is True)
+        with client.get(video_url, headers={"Range": "bytes=4-7"}) as clip:
+            out["试录关着自动录像也可开始；重复点不会重录；临时视频支持回放和拖动"] = (
+                first.get_json()["ok"] and preparing["state"] == "starting" and not duplicate["ok"]
+                and forbidden == 403 and before == 404 and first_done.get("state") == "done"
+                and clip.status_code == 206 and clip.data == b"ftyp" and clip.mimetype == "video/mp4")
+        lock_held_during_send = []
+        real_send = panel_recordings.send_file
+
+        def spy_send(*args, **kwargs):
+            lock_held_during_send.append(panel_recordings.recording_test.lock.locked())
+            return real_send(*args, **kwargs)
+
+        with mock.patch.object(panel_recordings, "send_file", side_effect=spy_send):
+            with client.get(video_url, headers={"Range": "bytes=4-7"}) as clip2:
+                send_status = clip2.status_code
+        with mock.patch.object(panel_recordings, "send_file", side_effect=PermissionError("busy")):
+            denied_status = client.get(video_url).status_code
+        saved_path = panel_recordings.recording_test.check.path
+        panel_recordings.recording_test.check.path = None
+        try:
+            missing_path_status = client.get(video_url).status_code
+        finally:
+            panel_recordings.recording_test.check.path = saved_path
+        out[f"试录回放锁外发文件，空路径和文件占用均返回 404（{(lock_held_during_send, send_status, denied_status, missing_path_status)}）"] = (
+            lock_held_during_send == [False] and send_status == 206
+            and denied_status == 404 and missing_path_status == 404)
+        own_obs = {"port": 4456, "password": "fake-test-password"}
+        settings.update(recording_strategy="obs", recording_obs=own_obs, recording_fps=30)
+        second = client.post(url, data={"token": token}).get_json()
+        wait_state("recording")
+        discarded = client.post(stop_url, data={"token": token, "keep": "0"}).get_json() or {}
+        second_done = wait_state("discarded", "error")
+        out["停止并删后不提供回放，临时目录已经清理"] = (
+            discarded.get("ok") is True and second_done.get("state") == "discarded"
+            and client.get(video_url).status_code == 404 and cancelled == [chosen[-1][3]]
+            and not chosen[-1][3].exists())
+        out["每次试录用最新的录制策略、设置和独立目录"] = (
+            second["ok"] and second_done.get("state") == "discarded" and len(chosen) == 2
+            and chosen[0][0] == 123 and chosen[0][1].fps == 60 and chosen[0][1].source == "desktop"
+            and chosen[0][2] is None and chosen[1][2]["recording_obs"] == own_obs
+            and chosen[1][1].fps == 30 and chosen[0][3] != chosen[1][3])
+        settings["recording_obs"] = {**own_obs, "port": 4444}
+        client.post(url, data={"token": token})
+        failed = wait_state("error")
+        lines = [str(call.args) for call in log.call_args_list if "试录结果：" in str(call.args)]
+        out["试录复用系统采样，写入成功和失败摘要；自己的 OBS 在录时只报原因"] = (
+            watch.start.call_count == watch.text.call_count == watch.close.call_count == 2
+            and len(lines) == 3 and "已丢弃" in lines[1] and all("fake-test-password" not in line for line in lines)
+            and "可用内存" in lines[0] and "1280×720" in lines[0]
+            and failed.get("state") == "error" and "OBS 已经在录" in failed.get("error", "")
+            and client.get(video_url).status_code == 404 and len(cancelled) == 1)
+
+        settings["recording_obs"] = own_obs
+        restarted = client.post(url, data={"token": token}).get_json()
+        active = wait_state("recording")
+        panel_recordings.recording_test.close()
+        closed = client.get(url).get_json()
+        out["退出 Evo 时停止活动的试录并清理临时视频"] = (
+            restarted["ok"] and active.get("state") == "recording" and closed.get("state") == "discarded"
+            and cancelled[-1] == chosen[-1][3] and not chosen[-1][3].exists())
+
+        stuck_started = threading.Event()
+        release.clear()
+
+        class StuckRecording(FakeRecording):
+            def start(self, pid):
+                stuck_started.set()
+                release.wait(2.5)
+                raise recorder.RecordingUnavailable("退出前未就绪")
+
+        hung_test = panel_recordings.RecordingTest()
+        with (mock.patch.object(panel_recordings, "recording_test", hung_test),
+              mock.patch.object(panel_recordings, "RECORD_TEST_CLOSE_TIMEOUT", 0.15, create=True),
+              mock.patch.object(obs_engine, "EmbeddedRecording", StuckRecording),
+              mock.patch.object(obs_engine.obs_control, "ObsRecording", StuckRecording)):
+            started_hung = client.post(url, data={"token": token}).get_json()
+            entered = stuck_started.wait(2)
+            t0 = time.monotonic()
+            hung_test.close()
+            first_close = time.monotonic() - t0
+            t1 = time.monotonic()
+            hung_test.close()
+            second_close = time.monotonic() - t1
+            stuck_thread = hung_test.check
+            still_alive = stuck_thread is not None and stuck_thread.is_alive()
+            release.set()
+            if stuck_thread is not None:
+                stuck_thread.join(3)
+            hung_test.clean()
+        out[f"退出时试录卡住按超时返回且重复关闭不二次阻塞（{(started_hung, entered, round(first_close, 2), round(second_close, 2), still_alive)}）"] = (
+            bool(started_hung and started_hung.get("ok")) and entered
+            and first_close < 0.8 and second_close < 0.15 and still_alive)
+    return out
+
+
 def mic_device_checks(client, token):
     """设置页"麦克风设备"（反馈版 #19，2026-12-05 用户定的：一直显示、不写说明）：假装有两个麦克风（耳机上的、
     NGENUITY 的虚拟麦克风，默认通信设备是虚拟的那个）。录麦克风的开关关着时调用。"""
@@ -1398,7 +1658,7 @@ def keep_settings_checks(client, token):
         and re.search(r'id="rec-keep-options"[^>]*hidden', form) is not None
         and re.search(r'id="rec-keep-form"[^>]*hidden', form) is None)
     # 勾选区的 class 有 .rec-hl-pick { display: block }，会盖过 hidden：样式表里要有 [hidden] 那一条，不然选"全部保留"时照样露着
-    css = (Path(panel_recordings.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+    css = panel_css()
     out["整局保留条件的勾选区藏着时真的看不见（样式表 .rec-hl-pick[hidden] 是 display: none）"] = (
         'class="setting rec-hl-pick" id="rec-keep-options"' in form
         and re.search(r"\.rec-hl-pick\[hidden\]\s*\{\s*display:\s*none", css) is not None)
@@ -1593,7 +1853,7 @@ def settings_checks(client, token, base):
         evo_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', evo_off_box, re.S) or [""])[0]
         box, said = note(client, "/settings/recording", {"on": "1"}, token)
         on_toggle_form = (re.findall(r'<form[^>]*action="/settings/recording"[^>]*>.*?</form>', box, re.S) or [""])[0]
-        css_raw = (Path(panel_app.app.static_folder) / "style.css").read_text(encoding="utf-8")
+        css_raw = panel_css()
         out[f"录下每一局开关忙碌态：evo 关→开标检测中、开→关标关闭中（三个字，和已开启、已关闭一样宽），圆点内嵌隐藏 <progress> 不走 data-busy，脚本跳过抢先翻状态、提交时换开关旁边的字且监听 pageshow 换回来"] = (
             'data-switch-busy="检测中"' in evo_toggle_form and 'data-busy=' not in evo_toggle_form
             and '<span class="switch-knob"><progress class="switch-spinner" aria-hidden="true" hidden></progress></span>' in evo_toggle_form
@@ -1610,7 +1870,8 @@ def settings_checks(client, token, base):
             f"写着用 NVIDIA 显卡；显示画质、上限、位置（{said}）"] = (
             app_settings.get("recording_enabled") is True and said == "status:已开启" and ">实验<" in box
             and check == {"obs": str(FAKE_OBS), "version": panel_recordings.CHECK_VERSION,
-                          "encoders": ["obs_nvenc_h264_tex", "obs_x264"], "why": None, "h264": "obs_nvenc_h264_tex", "av1": None}
+                          "encoders": ["obs_nvenc_h264_tex", "obs_x264"], "why": None,
+                          "h264": "obs_nvenc_h264_tex", "hevc": None, "av1": None}
             and tried == [True] and "重新检测" not in box
             and "NVIDIA 显卡" in box and 'aria-checked="true"' in box and 'id="rec-size"' in box
             and "硬盘上限" in box and "保存位置" in box)
@@ -1649,14 +1910,17 @@ def settings_checks(client, token, base):
             and said_w.startswith("status:已保存") and '<option value="window" selected>' in box_w
             and app_settings.get("recording_source") == "window")
         codec = re.findall(r'<option value="av1"[^>]*>[^<]*</option>', box)
-        why = re.findall(r'id="rec-codec-why">([^<]*)<', box)
-        out[f"H.264、AV1 两种（AV1 2026-11-26 加回来）：显示编码格式那一项，这台电脑的显卡编不了的 AV1 不能选（{codec}），"
-            f"原因写在说明下面、不写进选项（{why}）"] = (
+        hevc_opt = re.findall(r'<option value="hevc"[^>]*>[^<]*</option>', box)
+        why = re.findall(r'id="rec-codec-why">(.*?)</div>', box, re.S)
+        out[f"H.264、H.265、AV1 三种（H.265 2026-12-09 加、AV1 2026-11-26 加回来）：显示编码格式那一项，"
+            f"这台电脑的显卡编不了的 AV1 不能选（{codec}），H.265 也在（{hevc_opt}），原因写在说明下面、不写进选项（{why}）"] = (
             'id="rec-codec"' in box and len(codec) == 1 and "disabled" in codec[0] and "不能选" in codec[0]
-            and why and why[0].startswith("这台电脑的显卡编不了 AV1（要 RTX 40"))
+            and len(hevc_opt) == 1 and why and "AV1（要 RTX 40" in why[0])
         page = client.get("/settings").get_data(as_text=True)
-        out["页面脚本问 Evo 窗口（WebView2）放不放得了 AV1：放不了也变灰、写原因"] = (
-            "canPlayType('video/mp4; codecs=\"av01" in page and "AV1 视频扩展" in page)
+        out["页面脚本问 Evo 窗口（WebView2）放不放得了 AV1 / H.265：放不了也变灰、写原因（codec 串要写到 profile，"
+            "只写 hvc1 时 Chromium 一律回 no）"] = (
+            'codecs="av01.0.08M.08"' in page and "AV1 视频扩展" in page
+            and 'codecs="hvc1.1.6.L153.B0"' in page and "HEVC 视频扩展" in page)
         out["默认：1080p、60 帧、标准、H.264；画质四档按很高、高、标准、省空间排"] = all(re.search(p, box) for p in (
             r'<option value="1080p" selected>1080p（推荐）', r'<option value="60" selected>',
             r'<option value="standard" selected>标准（推荐）', r'<option value="h264" selected>H.264')) and (
@@ -1743,7 +2007,7 @@ def settings_checks(client, token, base):
             and '<option value="" selected>' in row and "建议选择和你的游戏、语音软件一样的输出设备" in row
             and 'id="rec-device-row" hidden' in game_box)
         # .setting 是 display: flex，会盖过 hidden：样式表里要有 [hidden] 那一条（2026-12-02 起漏了，只录 Apex 时照样露着）
-        css = (Path(panel_recordings.__file__).parent.parent / "panel" / "static" / "style.css").read_text(encoding="utf-8")
+        css = panel_css()
         out["只录 Apex 的声音时'录哪个播放设备'真的看不见（样式表 #rec-device-row[hidden] 是 display: none）"] = (
             re.search(r"#rec-device-row\[hidden\]\s*\{\s*display:\s*none", css) is not None)
         box, said = note(client, "/settings/recording/quality", {**good, "audio_source": "system", "audio_device": "{dev-headset}"}, token)
@@ -1776,14 +2040,15 @@ def settings_checks(client, token, base):
             saved.get_json() == {"ok": True, "volume": 150} and wrong == [400, 400, 400]
             and app_settings.get("recording_mic_volume") == 150 and ">150%</output>" in box)
         out.update(mic_test_checks(client, token))
+        out.update(trial_recording_checks(client, token))
         note(client, "/settings/recording/mic", {"on": "0"}, token)
         out.update(mic_device_checks(client, token))
         note(client, "/settings/recording/quality", good, token)  # 改回默认，后面的检查照旧
         _, said = note(client, "/settings/recording/quality", {**good, "codec": "av1"}, token)
         out[f"显卡编不了 AV1：提交了也不保存（{said}）"] = (
             said.startswith("alert:没保存：这台电脑的显卡编不了 AV1") and app_settings.get("recording_codec") == "h264")
-        _, said = note(client, "/settings/recording/quality", {**good, "codec": "hevc"}, token)
-        out[f"配置里没有的编码格式（hevc）：不保存（{said}）"] = (
+        _, said = note(client, "/settings/recording/quality", {**good, "codec": "vvc"}, token)
+        out[f"配置里没有的编码格式（vvc）：不保存（{said}）"] = (
             said.startswith("alert:没保存：选项不对") and app_settings.get("recording_codec") == "h264")
         # 以前（Evo 自己用 ffmpeg 录时）检测的结果不算：打开设置页时重新检测一次；这台电脑编得了 AV1 时能选、保存
         machine["encoders"] = ["obs_nvenc_av1_tex", "obs_nvenc_h264_tex", "obs_x264"]
@@ -1792,14 +2057,32 @@ def settings_checks(client, token, base):
         box = section(client.get("/settings").get_data(as_text=True))
         codec = re.findall(r'<option value="av1"[^>]*>[^<]*</option>', box)
         why = re.findall(r'id="rec-codec-why">([^<]*)<', box)
-        out[f"以前用 ffmpeg 检测的结果不算：打开设置页问内置 OBS 重新检测（{tried}），编得了 AV1 就能选（{codec}），不写原因"] = (
+        out[f"以前用 ffmpeg 检测的结果不算：打开设置页问内置 OBS 重新检测（{tried}），编得了 AV1 就能选（{codec}），"
+            f"编不了的 H.265 仍写原因（{why}）"] = (
             tried == [True] and (app_settings.get(panel_recordings.CHECK_KEY) or {}).get("av1") == "obs_nvenc_av1_tex"
-            and len(codec) == 1 and "disabled" not in codec[0] and why == [""])
+            and len(codec) == 1 and "disabled" not in codec[0]
+            and why and "H.265（要 GTX 900" in why[0])
         box, said = note(client, "/settings/recording/quality", {**good, "codec": "av1"}, token)
         want = panel_recordings.estimate(recorder.load_rules(), (1920, 1080), "720p", 30, "small", "av1", panel_recordings.limit_gb())
         out[f"选 AV1 保存（{said}），页面上选着 AV1，估算按 AV1 算（{want}）"] = (
             said.startswith("status:保存了") and app_settings.get("recording_codec") == "av1"
             and '<option value="av1" selected>AV1' in box and want in box)
+        note(client, "/settings/recording/quality", good, token)  # 改回 H.264
+        machine["encoders"] = ["obs_nvenc_hevc_tex", "obs_nvenc_h264_tex", "obs_x264"]
+        app_settings.set_value(panel_recordings.CHECK_KEY, {"obs": str(FAKE_OBS), "version": panel_recordings.CHECK_VERSION,
+                                                            "encoders": machine["encoders"], "why": None,
+                                                            "h264": "obs_nvenc_h264_tex", "hevc": "obs_nvenc_hevc_tex", "av1": None})
+        full_h264 = client.get("/settings").get_data(as_text=True)
+        box_h264 = section(full_h264)
+        box_hevc, said_hevc = note(client, "/settings/recording/quality", {**good, "codec": "hevc"}, token)
+        out[f"默认 H.264 时 H.265 降级提示 hidden，切到 hevc 保存后显示且脚本绑定切换（{said_hevc}）"] = (
+            'id="rec-codec-hevc-note" hidden' in box_h264
+            and said_hevc.startswith("status:保存了")
+            and app_settings.get("recording_codec") == "hevc"
+            and 'id="rec-codec-hevc-note">' in box_hevc
+            and 'id="rec-codec-hevc-note" hidden' not in box_hevc
+            and 'getElementById("rec-codec-hevc-note")' in full_h264
+            and 'hevcNote.hidden = f.codec.value !== "hevc"' in full_h264)
         note(client, "/settings/recording/quality", good, token)  # 改回 H.264
         machine["encoders"] = ["obs_nvenc_h264_tex", "obs_x264"]
         app_settings.set_value(panel_recordings.CHECK_KEY, {"obs": str(FAKE_OBS), "version": panel_recordings.CHECK_VERSION,
@@ -1914,11 +2197,13 @@ def encoder_check_checks(client, token):
     recorder.find_ffmpeg = lambda *_, **__: "ffmpeg.exe"
     panel_recordings._obs_dir = lambda: FAKE_OBS
     obs_engine.gpu_for = lambda monitor, found=None: (0, "N 卡", "nvenc")  # 主显示器接在 N 卡上（OBS 用 N 卡）
-    machine = {"driver_ok": False, "started": True}
+    machine = {"driver_ok": False, "started": True, "busy": False}
     asked = []
 
     def fake_probe(obs_dir, log=print, timeout=None, fresh=False):  # N 卡（驱动新不新看 machine）+ 锐龙核显
         asked.append(fresh)
+        if machine["busy"]:
+            return {"encoders": [], "driver": None, "started": False, "nvenc": None, "retry": True, "loaded": None, "busy": True}
         if not machine["started"]:
             return {"encoders": [], "driver": None, "started": False}
         if machine["driver_ok"]:
@@ -1971,9 +2256,23 @@ def encoder_check_checks(client, token):
             and "rec-blocked" not in box and "重新检测</button>" not in box and bool(switch) and "disabled" not in switch[0])
         said_log = lines[-1] if lines else ("", "")
         out[f"检测通过：evo.log 里也写一行，每种格式用哪个编码器（{said_log}）"] = said_log == (
-            "INFO", "录像：检测显卡硬件编码器（内置 OBS）：H.264 用 obs_nvenc_h264_tex、AV1 用 obs_nvenc_av1_tex")
+            "INFO", "录像：检测显卡硬件编码器（内置 OBS）：H.264 用 obs_nvenc_h264_tex、H.265 用 不能用、AV1 用 obs_nvenc_av1_tex")
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
         out[f"然后就能打开（{said}）"] = said == "status:已开启" and app_settings.get("recording_enabled") is True
+        saved_ok = dict(app_settings.get(panel_recordings.CHECK_KEY) or {})
+        machine["busy"] = True
+        _, busy_recheck = note(client, "/settings/recording/recheck", {}, token)
+        after_recheck = app_settings.get(panel_recordings.CHECK_KEY)
+        app_settings.set_value("recording_enabled", False)
+        _, busy_toggle = note(client, "/settings/recording", {"on": "1"}, token)
+        after_toggle = app_settings.get(panel_recordings.CHECK_KEY)
+        machine["busy"] = False
+        out[f"内置 OBS 被占用（busy）：提示正被占用，且不覆盖设置里原有的检测结果（{busy_recheck} / {busy_toggle}）"] = (
+            busy_recheck == f"alert:{panel_recordings.OBS_BUSY}"
+            and busy_toggle == f"alert:无法开启：{panel_recordings.OBS_BUSY}"
+            and after_recheck == saved_ok and after_toggle == saved_ok
+            and app_settings.get("recording_enabled") is not True
+        )
         machine["started"] = False  # 内置 OBS 启动不了（被杀毒软件拦了之类）
         app_settings.set_value("recording_enabled", False)
         _, said = note(client, "/settings/recording", {"on": "1"}, token)
@@ -2013,7 +2312,17 @@ def checks(extra=None):
     raw = client.get("/matches").get_data(as_text=True)
     out["没打开录像、也没有录像：导航里照样有\"录像\"（常驻，在\"战绩\"后面），战绩页不扫录像文件夹"] = (
         nav_labels(raw)[:3] == ["总览", "战绩", "录像"] and panel_recordings.match_links([]) == {})
+    out["战绩页为空时也能手动刷新"] = 'aria-label="刷新战绩"' in raw
     raw = client.get("/recordings").get_data(as_text=True)
+    out["录像关着、列表为空时也能手动刷新"] = 'aria-label="刷新录像"' in raw
+    out["录像页的刷新跟标题在一行（不放进右边那组按钮里，默认窗口里不会单独掉到下一行）"] = re.search(
+        r'<div class="rec-head-title">\s*<h2 id="h-rec">.*?</h2>\s*<button[^>]*aria-label="刷新录像"', raw, re.S) is not None
+    refresh_tag = (re.findall(r'<button[^>]*aria-label="刷新录像"[^>]*>', raw) or [""])[0]
+    out["点了刷新图标转圈（aria-busy，样式是公共的 .refresh-btn），按钮上不写内联 onclick"] = (
+        "data-page-refresh" in refresh_tag and "onclick" not in refresh_tag
+        and re.search(r'\[data-page-refresh\]"\)\.forEach.*?setAttribute\("aria-busy", "true"\);\s*location\.reload\(\)',
+                      raw, re.S) is not None
+        and '.refresh-btn[aria-busy="true"] svg' in panel_css())
     intro = text(re.findall(r'<div class="rec-intro">.*?</div>', raw, re.S)[0]) if 'class="rec-intro"' in raw else ""
     want = ("录像功能当前尚处于试验性阶段，如果有录像不稳定的情况，请下载OBS软件之后在设置里选用OBS方案录制、"
             "如果事件识别有问题，请点击反馈页进行反馈！")
@@ -2226,19 +2535,19 @@ def checks(extra=None):
     # 战绩页翻到后面几页看录像再切回（2026-12-04）：补足超过一页的对局，让三天前的那一局落到第 2 页
     older = storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{NOW - timedelta(days=3):%Y-%m-%d %H:%M:%S}",
                                         "placement": 5, "kills": 3, "damage": 900, "mode": "ranked", "legend": "恶灵"})
-    for i in range(panel_app.PER_PAGE + 2):
+    for i in range(panel_matches.PER_PAGE + 2):
         stamp = NOW - timedelta(minutes=1 + i)
         storage.insert_match(conn, {"player_name": "Me", "ended_at": f"{stamp:%Y-%m-%d %H:%M:%S}",
                                     "placement": 10, "mode": "ranked", "legend": "班加罗尔"})
     idx = storage.match_index(conn, older)
-    want_page = (idx // panel_app.PER_PAGE + 1) if idx is not None else 0
+    want_page = (idx // panel_matches.PER_PAGE + 1) if idx is not None else 0
     opened_old = client.get("/matches", query_string={"open": str(older)}).get_data(as_text=True)
     explicit_p1 = client.get("/matches", query_string={"open": str(older), "page": "1"}).get_data(as_text=True)
     out[f"战绩页：/matches?open= 指向后面页的对局时自动跳到第 {want_page} 页并展开、保留页码（不再跳回第一页）"] = (
         want_page >= 2 and storage.match_index(conn, 999999) is None
         and storage.match_index(conn, older, legend="班加罗尔") is None
         and f'id="m{older}"' in opened_old and f'aria-expanded="true" aria-label="收起第 {older} 号对局的队友"' in opened_old
-        and f"当前显示 {(want_page - 1) * panel_app.PER_PAGE + 1}–" in opened_old
+        and f"当前显示 {(want_page - 1) * panel_matches.PER_PAGE + 1}–" in opened_old
         and f"page={want_page}" in opened_old and f"page={want_page - 1}" in opened_old
         and f'id="m{older}"' not in explicit_p1 and "当前显示 1–20" in explicit_p1
         and '"evo-matches-back"' in opened_old and '"/recordings/watch?"' in opened_old)

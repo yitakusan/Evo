@@ -72,6 +72,24 @@
   </form>
   {% endif %}
 
+  <form method="post" action="{{ url_for('recordings.start_record_test') }}" class="setting rec-group" id="rec-test-form"
+        data-status="{{ url_for('recordings.record_test_status') }}" data-video="{{ url_for('recordings.record_test_video') }}"
+        data-stop="{{ url_for('recordings.stop_record_test') }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <div class="setting-text">
+      <div class="setting-name">试录</div>
+      <div class="setting-desc" id="rec-test-desc">按已保存的设置试录，手动停止。{% if rec.strategy == 'evo' %}找不到 Apex 时会录整个屏幕。{% endif %}</div>
+      <div class="setting-desc" id="rec-test-status" role="status" aria-live="polite"></div>
+    </div>
+    <div class="setting-actions">
+      <button type="button" class="btn" id="rec-test-button" aria-describedby="rec-test-desc">开始试录</button>
+      <button type="button" class="btn" id="rec-test-save" disabled>停止并存</button>
+      <button type="button" class="btn" id="rec-test-discard" disabled>停止并删</button>
+    </div>
+  </form>
+  <video id="rec-test-video" controls playsinline preload="metadata" aria-label="试录回放" hidden
+         style="width:100%;max-height:360px"></video>
+
   {% if rec.enabled %}
   {# 从哪里开始录（2026-12-01 用户要的，默认跳伞时；panel_recordings.save_start、recorder.start_point）：改了就存，下面一行说明跟着选的换 #}
   <form method="post" action="{{ url_for('recordings.save_start') }}" class="setting rec-group" id="rec-start-form" data-autosave>
@@ -257,6 +275,7 @@
         <label class="setting-name" for="rec-codec">编码格式</label>
         {# 这句只在选着 AV1 时显示（2026-12-07 用户定的；下面画质那段脚本跟着编码格式藏、显示）。原文是用户写的 #}
         <div class="setting-desc" id="rec-codec-av1-note"{{ ' hidden' if rec.current.codec != 'av1' }}>AV1虽然在储存空间上会更省，但是其录制的MP4格式不被微信和QQ等主流平台识别，因此推荐使用H.264录制</div>
+        <div class="setting-desc" id="rec-codec-hevc-note"{{ ' hidden' if rec.current.codec != 'hevc' }}>H.265 录像当前暂不生成缩略图且跳过黑屏检测，不影响正常录制与播放</div>
         {# 不能选的原因写在这里，不写进选项：选项一长下拉框就被撑宽，左边这几行挤成一窄条（2026-11-26） #}
         <div class="setting-desc" id="rec-codec-why">{% for one in rec.codecs if not one.ready %}{{ one.why }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
       </div>
@@ -538,6 +557,7 @@
       var labels = JSON.parse(form.dataset.qualityLabels || "{}"), kbpsRow = document.getElementById("rec-kbps-row");
       var deviceRow = document.getElementById("rec-device-row");  // 录哪个播放设备：只在"电脑上所有的声音"时显示
       var av1Note = document.getElementById("rec-codec-av1-note");  // "AV1 发不了微信、QQ"那句：只在选着 AV1 时显示
+      var hevcNote = document.getElementById("rec-codec-hevc-note");  // H.265 降级提示：只在选着 H.265 时显示
       form.addEventListener("change", function () {
         var f = form.elements, custom = f.quality.value === "custom";
         var names = labels[[f.size.value, f.fps.value, f.codec.value].join("|")] || {};
@@ -545,25 +565,34 @@
         if (kbpsRow) kbpsRow.hidden = !custom;
         if (deviceRow && f.audio_source) deviceRow.hidden = f.audio_source.value !== "system";
         if (av1Note && f.codec) av1Note.hidden = f.codec.value !== "av1";
+        if (hevcNote && f.codec) hevcNote.hidden = f.codec.value !== "hevc";
         var text = table[custom ? "custom|" + f.kbps.value : [f.size.value, f.fps.value, f.quality.value, f.codec.value].join("|")];
         if (text) out.textContent = text;
       });
     })();
-    // AV1：显卡编得了，Evo 窗口（WebView2）也要放得了才能选（2026-11-26）。开发电脑装着 Windows 的"AV1 视频扩展"，
-    // WebView2 用显卡解码放得了；没装的电脑放不放得了没核实（Edge 以前要靠这个扩展），所以按这台电脑的 WebView2 自己说的算。
-    // 放不了：和显卡编不了一样变灰、标"不能选"，原因写在左边说明下面；本来选着 AV1 的换回第一种能选的
+    // AV1 / H.265：显卡编得了，Evo 窗口（WebView2）也要放得了才能选（AV1 2026-11-26、H.265 2026-12-09）。
+    // 两种都靠 Windows 的解码扩展：AV1 要"AV1 视频扩展"、H.265 要"HEVC 视频扩展"（Edge 走 MediaFoundation，
+    // 和 Chrome 自己调 D3D11VA 不一样），所以按这台电脑的 WebView2 自己说的算。
+    // 放不了：和显卡编不了一样变灰、标"不能选"，原因写在左边说明下面；本来选着它的换回第一种能选的
     (function () {
       var select = document.getElementById("rec-codec");
-      if (!select || document.createElement("video").canPlayType('video/mp4; codecs="av01.0.08M.08"')) return;
-      var av1 = select.querySelector('option[value="av1"]');
-      if (!av1 || av1.disabled) return;
-      av1.disabled = true;
-      av1.textContent = av1.textContent + "（不能选）";
-      document.getElementById("rec-codec-why").textContent = "Evo 窗口放不了 AV1，可以装微软的“AV1 视频扩展”试试";
-      if (select.value === "av1") {
-        var first = select.querySelector("option:not([disabled])");
-        if (first) { select.value = first.value; select.dispatchEvent(new Event("change", {bubbles: true})); }
-      }
+      if (!select) return;
+      var video = document.createElement("video"), why = document.getElementById("rec-codec-why");
+      // codec 串要写到 profile / level：只写 "hvc1" 时 Chromium 一律回 "no"，会把放得了的电脑判成放不了（2026-12-09 实测）
+      [["av1", 'video/mp4; codecs="av01.0.08M.08"', "Evo 窗口放不了 AV1，可以装微软的“AV1 视频扩展”试试"],
+       ["hevc", 'video/mp4; codecs="hvc1.1.6.L153.B0"', "Evo 窗口放不了 H.265，可以装微软的“HEVC 视频扩展”试试"]
+      ].forEach(function (one) {
+        if (video.canPlayType(one[1])) return;
+        var option = select.querySelector('option[value="' + one[0] + '"]');
+        if (!option || option.disabled) return;
+        option.disabled = true;
+        option.textContent = option.textContent + "（不能选）";
+        if (why) why.textContent = [why.textContent, one[2]].filter(Boolean).join("；");
+        if (select.value === one[0]) {
+          var first = select.querySelector("option:not([disabled])");
+          if (first) { select.value = first.value; select.dispatchEvent(new Event("change", {bubbles: true})); }
+        }
+      });
     })();
     // 麦克风音量：拖动时数字跟着变，松手 0.3 秒后保存（不刷新页面）；正在放测试录音时音量马上跟着变。
     // "测试"：录几秒（音量条跟着跳），录完取回来按滑块的音量放（Web Audio 增益，200% 能放大；放的时候音量条也跟着跳，
@@ -665,5 +694,89 @@
     })();
   </script>
   {% endif %}
+  <script>
+    (function () {
+      var form = document.getElementById("rec-test-form");
+      var button = document.getElementById("rec-test-button");
+      var save = document.getElementById("rec-test-save"), discard = document.getElementById("rec-test-discard");
+      var status = document.getElementById("rec-test-status");
+      var video = document.getElementById("rec-test-video");
+      var seq = 0, phase = "idle";
+
+      function say(message, error) {
+        status.classList.toggle("update-error", !!error);
+        if (status.textContent !== message) status.textContent = message;
+      }
+      function controls(state) {
+        phase = state;
+        button.disabled = ["starting", "recording", "saving"].includes(state);
+        save.disabled = discard.disabled = state !== "recording";
+        form.setAttribute("aria-busy", String(state === "starting" || state === "saving"));
+      }
+      function unavailable(run) {
+        if (run !== seq) return;
+        say("试录状态读取失败", true);
+        if (phase === "starting" || phase === "saving" || phase === "recording") {
+          setTimeout(function () { if (run === seq) poll(run); }, 1000);
+        }
+      }
+      function poll(run) {
+        fetch(form.dataset.status, {cache: "no-store"}).then(function (r) {
+          if (!r.ok) throw new Error();
+          return r.json();
+        }).then(function (s) {
+          if (run !== seq) return;
+          var active = ["starting", "recording", "saving"].includes(s.state);
+          controls(s.state);
+          if (s.state === "starting") say("正在准备试录…");
+          else if (s.state === "recording") say("正在录制，已录 " + Math.floor(s.elapsed) + " 秒");
+          else if (s.state === "saving") say("正在处理试录视频…");
+          else if (s.state === "error") say("试录失败：" + s.error, true);
+          else if (s.state === "discarded") say("试录已丢弃");
+          else if (s.state === "done") {
+            say("试录完成 · " + s.summary);
+            if (!video.getAttribute("src")) {
+              video.src = form.dataset.video + "?t=" + Date.now();
+              video.hidden = false;
+            }
+          }
+          if (active) setTimeout(function () { if (run === seq) poll(run); }, 250);
+        }).catch(function () { unavailable(run); });
+      }
+      function submit(url, data) {
+        var run = ++seq;
+        fetch(url, {method: "POST", body: data, headers: {"X-Evo-Fetch": "1"}})
+          .then(function (r) { return r.json(); })
+          .then(function (r) {
+            if (!r.ok) say(r.error, true);
+            poll(run);
+          }).catch(function () { unavailable(run); });
+      }
+      button.addEventListener("click", function () {
+        if (video.getAttribute("src")) {
+          video.pause();
+          video.hidden = true;
+          video.removeAttribute("src");
+          video.load();
+        }
+        controls("starting");
+        say("正在准备试录…");
+        submit(form.action, new FormData(form));
+      });
+      function stop(keep) {
+        var data = new FormData(form);
+        data.set("keep", keep);
+        controls("saving");
+        say("正在结束试录…");
+        submit(form.dataset.stop, data);
+      }
+      save.addEventListener("click", function () { stop("1"); });
+      discard.addEventListener("click", function () { stop("0"); });
+      video.addEventListener("error", function () {
+        if (!video.hidden) say("试录已完成，视频无法回放", true);
+      });
+      poll(seq);
+    })();
+  </script>
 </section>
 {% endif %}

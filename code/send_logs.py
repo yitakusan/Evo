@@ -7,6 +7,7 @@
 - 导出、设置页发送和反馈附日志共用五项选择（主日志、录屏、开箱、内置 OBS、系统与设置）。本地导出不受上传大小限制。
 - 可选内容（压缩包，build_zip）：
   - evo_logs/：logs\\evo.log、logs\\recording.log、logs\\packs.log 和各自的轮换备份，照原样（玩家和队友的游戏名、ID 照原样发，弹窗里写明），
+    试录结果摘要写在 evo.log 和 recording.log 里，一并带上，
     只把路径里的 Windows 用户名换成 ***（C:\\Users\\张三\\… → C:\\Users\\***\\…）
   - info.txt / info.json：Evo 版本、Windows 版本、显示器、显卡、Apex 视频设置里的分辨率、兼容性设置、
     Evo 设置里和识别、录像、更新有关的几项（SETTING_KEYS，Mirror酱 的 CDK、匿名编号、设备编号这些不带；

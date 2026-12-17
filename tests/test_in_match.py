@@ -441,6 +441,22 @@ def rank_fill_checks():
     wrong = {m: (got[m], want[m]) for m in want if got[m] != want[m]}
     sources = {r["source"] for m in (m1, m2) for r in storage.readings_of(conn, m) if r["field"].startswith("rank_")}
     anchors = [pick(storage.get_match(conn, m), "rank_progress") for m in (m6, m12)]
+    # 多账号下 player_name 为空的局会被每个账号的区间看到：后一个账号写入前重查最新行，不覆写已补好的段位
+    multi_conn = storage.connect(":memory:")
+    t2 = datetime(2026, 11, 6, 20, 0)
+    for mins, who, tier, div, prog in (
+        (0, "AccA", "黄金", "II", 100), (10, "AccA", "黄金", "II", 150),
+        (0, "AccB", "钻石", "II", 100), (10, "AccB", "钻石", "II", 150),
+    ):
+        storage.save_lobby(multi_conn, {"read_at": f"{t2 + timedelta(minutes=mins):%Y-%m-%d %H:%M:%S}",
+                                        "player_name": who, "rank_tier": tier, "rank_division": div,
+                                        "rank_progress": prog, "score": score(tier, div, prog)})
+    unnamed = storage.insert_match(multi_conn, {"ended_at": f"{t2 + timedelta(minutes=5):%Y-%m-%d %H:%M:%S}",
+                                                "mode": "ranked", "rp_delta": 50})
+    calibration.fill_ranks(multi_conn)
+    unnamed_rank = pick(storage.get_match(multi_conn, unnamed), "rank_tier", "rank_division", "rank_progress")
+    multi_conn.close()
+
     return {
         f"补段位：同一大段对得上、缺一局、缺两局（中间只补大段）、RP 对不上（只补大段）、跨大段对得上的都补对了（不对的：{wrong or '无'}）":
             not wrong,
@@ -451,6 +467,7 @@ def rank_fill_checks():
         f"补段位：日志写补了什么、为什么（{filled[0][2] if filled else '没补'}）":
             bool(filled) and filled[0][2] == "编号 2 没有段位：补上 黄金 II 22（前后的段位和各局 RP 对得上）",
         "补段位：再跑一次什么都不改": calibration.fill_ranks(conn) == [],
+        f"补段位：多账号下无名局不被后一个账号用旧快照覆写（{unnamed_rank}）": unnamed_rank == ("黄金", "II", 150),
     }
 
 
@@ -516,7 +533,7 @@ def rp_fix_checks():
 def quit_squad_checks():
     """队友退出、自己中途退出、掉线重连的局（2026-12-02 用户定的，排查见 docs/识别经验.md"队友退出的局"）。
     数字照反馈版 #88（日志 MG7WGU）、#31（日志 GDC6BJ）里的几局编的：游戏对这种局免扣 RP（实际 0），右上角显示的是门票分。"""
-    import panel_app
+    import panel_charts
     from post_match import LEFT_EARLY_NOTE, QUIT_EARLY_NOTE, SHORT_SQUAD_NOTE, SOURCE_XP, in_stats
     from ranks import score
 
@@ -570,7 +587,7 @@ def quit_squad_checks():
         pick(row, "rp_delta", "rp_source", "placement") == (0, "大厅校准", None) and rows == []
     out[f"  这局记下了，但标\"开局就退出\"、不算进场次和平均数（{row['review_note']}）"] = \
         QUIT_EARLY_NOTE in (row["review_note"] or "") and not in_stats(row) and not row["needs_review"]
-    numbers = panel_app.group_numbers(storage.all_matches(conn))
+    numbers = panel_charts.group_numbers(storage.all_matches(conn))
     out[f"  总览页的统计局数不算它（{numbers['games']}）"] = numbers["games"] == 0
     out["  日志写为什么不用右上角的 RP"] = any("自己中途回了大厅：右上角的 RP -65 不是最终的" in line for line in log)
 
@@ -908,6 +925,7 @@ def calibration_panel_checks():
     """战绩页的校准行（2026-11-11）：放在那次回大厅之前结束的那一局上面；只看匹配、只看待确认时不显示；
     打开面板时取消以前大厅校准标的待确认；翻页时每行只出现在一页上。"""
     import panel_app
+    import panel_matches
     path = fake_game._TEMP / "panel_calibration.db"
     path.unlink(missing_ok=True)
     conn = storage.connect(path)
@@ -941,7 +959,7 @@ def calibration_panel_checks():
     rows = [{"id": 3}, {"id": 2}, {"id": 1}]
     raw = [{"ended_at": "2026-11-10 21:40:00"}, {"ended_at": "2026-11-10 21:20:00"}, {"ended_at": "2026-11-10 21:10:00"}]
     cal = [{"read_at": "2026-11-10 21:30:00", "kind": "calibration"}, {"read_at": "2026-11-10 20:00:00", "kind": "calibration"}]
-    merge = panel_app.merge_calibration
+    merge = panel_matches.merge_calibration
     pages = [[r.get("id") or r["read_at"][-8:-3] for r in merge(rows[i:i + 1], raw[i:i + 1], cal, above, i == 2)]
              for i, above in ((0, None), (1, "2026-11-10 21:40:00"), (2, "2026-11-10 21:20:00"))]
     return {
@@ -1163,6 +1181,107 @@ def next_match_checks():
     return out
 
 
+def own_legend_checks():
+    """真实 Hud.own_legend 全量 min_margin 防误判与 InMatchWatcher 同帧结果复用契约。"""
+    out = {}
+    import numpy as np
+
+    import hud as hud_mod
+    import legends as legends_mod
+
+    detector = legends_mod.LegendDetector()
+    if detector.missing or not detector.templates:
+        out["⏭ 没有传奇参照图，跳过"] = True
+        return out
+    keys = sorted(detector.templates)
+    key, other = keys[0], keys[1]
+    cfg = detector.cfg
+    base = cfg["base_resolution"]
+    box = cfg["face_box"]
+
+    def make_frame(gray):
+        frame = np.full((base[1], base[0], 3), 40, np.uint8)
+        x0, y0 = box[0], box[1]
+        frame[y0:y0 + gray.shape[0], x0:x0 + gray.shape[1]] = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
+        return frame
+
+    face_a = legends_mod.load_template(f"legends/{key}")
+    face_b = legends_mod.load_template(f"legends/{other}")
+    frame_a = make_frame(face_a)
+    frame_b = make_frame(face_b)
+    # 构造被 min_margin 拒判的歧义混叠图 校验锁传奇后仍走全量比对不误判假复活
+    blended_gray = None
+    for a in keys:
+        ga = legends_mod.load_template(f"legends/{a}")
+        for b in keys:
+            if b <= a:
+                continue
+            gb = legends_mod.load_template(f"legends/{b}")
+            if ga.shape != gb.shape:
+                continue
+            cand = np.clip(0.55 * ga + 0.45 * gb, 0, 255).astype(np.uint8)
+            fr = make_frame(cand)
+            ranked = detector.scores(fr)
+            if (ranked and ranked[0][0] == a and ranked[0][1] >= cfg["min_similarity"]
+                    and detector.decide(ranked) is None):
+                key, other = a, b
+                frame_a, frame_b, blended_gray = make_frame(ga), make_frame(gb), fr
+                break
+        if blended_gray is not None:
+            break
+
+    real_hud = hud_mod.Hud.__new__(hud_mod.Hud)
+    real_hud.legends = detector
+    real_hud.cfg = load_config("hud.json")
+    real_hud.base = real_hud.cfg["base_resolution"]
+    real_hud.field_rois = {}
+    real_hud.spectating = lambda img, field_rois=None: False
+    out[f"Hud.own_legend 位置参数与关键字 field_rois 兼容且能认出 {key}"] = (
+        real_hud.own_legend(frame_a) == key
+        and real_hud.own_legend(frame_a, {}) == key
+        and real_hud.own_legend(frame_a, field_rois={}) == key)
+
+    conn = storage.connect(":memory:")
+    post = PostMatch(conn, log=lambda *_: None)
+    post.player_name = "Me"
+    watcher = InMatchWatcher(real_hud, post, lambda *_: None, load_config("player_name.json"),
+                             weapons=mock.Mock(cfg={"gap_seconds": 1}))
+    watcher.weapons = mock.Mock()
+    watcher.weapons.result.return_value = []
+    t0 = datetime(2026, 12, 8, 20, 0, 0)
+    with mock.patch.object(real_hud, "knocked", return_value=False), \
+            mock.patch.object(real_hud, "mate_legends", return_value=[None, None]), \
+            mock.patch.object(real_hud, "mode_badge", return_value=None), \
+            mock.patch.object(real_hud, "top_snip", return_value="top"), \
+            mock.patch.object(real_hud, "changed", return_value=False), \
+            mock.patch.object(real_hud, "read_top", return_value=({}, {}, set())):
+        watcher.update("match_start", frame_a, t0)
+        watcher.update(None, frame_a, t0 + timedelta(seconds=1))
+        watcher.update(None, frame_a, t0 + timedelta(seconds=2))
+        locked_ok = watcher.legend == key
+        # 锁传奇且成盒后 歧义图块不得绕过 min_margin 触发假复活
+        watcher.dead_at = t0 + timedelta(seconds=5)
+        if blended_gray is not None:
+            watcher.update(None, blended_gray, t0 + timedelta(seconds=6))
+        ambiguous_state = (watcher.dead_at is not None, watcher.saw_game)
+        # 局内直接换传奇首帧即可认出 无 60 帧盲区
+        watcher.dead_at = None
+        watcher.update(None, frame_b, t0 + timedelta(seconds=7))
+        switch_instant = watcher.saw_game
+        # 显式传 own_legend=None 复用采集结果不重复查 HUD 省略则自行识别
+        with mock.patch.object(real_hud, "own_legend", wraps=real_hud.own_legend) as spy_own:
+            watcher.update(None, frame_a, t0 + timedelta(seconds=8), own_legend=None)
+            dedup_calls = spy_own.call_count
+            watcher.update(None, frame_a, t0 + timedelta(seconds=9))
+            direct_calls = spy_own.call_count
+    conn.close()
+    out[f"锁传奇后全量 min_margin 防假复活且局内换传奇即时生效（{ambiguous_state}, switch={switch_instant}）"] = (
+        blended_gray is not None and locked_ok and ambiguous_state == (True, False) and switch_instant)
+    out[f"同帧 own_legend=None 不重复查 HUD 省略时照常自查（calls={(dedup_calls, direct_calls)}）"] = (
+        (dedup_calls, direct_calls) == (0, 1))
+    return out
+
+
 def main():
     print("0.3.0 新流程：对局中、一局结束、冠军、大厅校准、各来源的优先级")
     try:
@@ -1174,6 +1293,7 @@ def main():
         images = None
     r = rule_checks()
     checks = {
+        **own_legend_checks(),
         **spectator_ownership_checks(),
         **next_match_checks(),
         **panel_checks(),

@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
@@ -64,13 +65,16 @@ def find_ffmpeg(data_dir=None):
     2026-12-06（维护者 #75 的意见）：以前第一个候选是设置里的 `recording_ffmpeg`，可 Evo 从来没写过这个键——
     它只会被别人塞进数据文件夹的 settings.json 决定，而且白名单改个名就能绕过，所以**干脆不读它了**。
     数据文件夹里的 `ffmpeg\\ffmpeg.exe` 照旧认：那是玩家自己放的。"""
-    candidates = [str(paths.EXE_DIR / "ffmpeg" / "ffmpeg.exe")]
-    if data_dir:
-        candidates.append(str(Path(data_dir) / "ffmpeg" / "ffmpeg.exe"))
-    candidates += [os.environ.get("EVO_FFMPEG"), shutil.which("ffmpeg")]
+    for path in (paths.EXE_DIR / "ffmpeg" / "ffmpeg.exe",
+                 Path(data_dir) / "ffmpeg" / "ffmpeg.exe" if data_dir else None,
+                 os.environ.get("EVO_FFMPEG")):
+        if path and Path(path).is_file():
+            return str(path)
+    which = shutil.which("ffmpeg")
+    if which and Path(which).is_file():
+        return str(which)
     pattern = os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg*\*\bin\ffmpeg.exe")
-    candidates += sorted(glob.glob(pattern))[-1:]
-    for path in candidates:
+    for path in sorted(glob.glob(pattern))[-1:]:
         if path and Path(path).is_file():
             return str(path)
     return None
@@ -111,7 +115,7 @@ class Options:
     source: str = "window"  # window = 只抓游戏窗口（默认，2026-11-20 用户定的；找不到、Windows 10 时录整个屏幕）；desktop = 录整个屏幕（游戏所在的那块）
     size: str = "1080p"  # config 里 sizes 的一项：native / 1080p / 720p（默认 1080p 60 帧标准：2026-11-20 用户看样片选的）
     fps: int = 60
-    codec: str = "h264"  # config 里 encoders 的一项：h264（默认，2026-11-26 用户定的：先在游戏里试过 AV1 再说）/ av1
+    codec: str = "h264"  # config 里 encoders 的一项：h264（默认）/ hevc（2026-12-09 加的）/ av1（2026-11-26：先在游戏里试过 AV1 再说）
     quality: str = "standard"  # config 里 bits_per_pixel 的一项：best / high / standard / small；或 custom（按 kbps 录）
     kbps: int = 12000  # 画质选 custom 时的码率（config 的 custom_kbps 里的一项，2026-11-28）
     audio: bool = True
@@ -314,6 +318,29 @@ def is_hidden(path):
     return attrs != INVALID_FILE_ATTRIBUTES and bool(attrs & FILE_ATTRIBUTE_HIDDEN)
 
 
+def trial_description(video):
+    """试录摘要用成片的旁注，反映实际录到的规格以及黑屏、中途停止。"""
+    try:
+        meta = json.loads(video.with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    duration = meta.get("duration") or mp4_duration(video)
+    detail = [f"{duration:.1f} 秒"] if duration else []
+    size = meta.get("size")
+    if size:
+        detail.append(f"{size[0]}×{size[1]}")
+    if meta.get("encoder"):
+        detail.append(meta["encoder"])
+    detail.append(f"{video.stat().st_size / 2**20:.1f} MB")
+    if (meta.get("obs") or {}).get("stopped_early"):
+        detail.append("中途停止")
+    if meta.get("black"):
+        detail.append("画面全黑")
+    return " · ".join(detail)
+
+
 def write_sidecar(video, meta):
     """写录像旁边同名的 .json（事件、选项……），写完设成隐藏（#12）。已经是隐藏的先去掉隐藏再写：Windows 上覆盖写
     一个隐藏文件会被拒绝（PermissionError）。返回 .json 的路径。
@@ -483,17 +510,39 @@ def is_favorite(full):
     return True
 
 
-def set_favorite(full, enabled):
+def favorite_owner(full):
+    """返回自动收藏的战绩编号。旧标记、手动收藏或无法识别的内容都不能由战绩页移除。"""
+    marker = Path(full).with_suffix(".favorite")
+    if marker.is_symlink():
+        return None
+    try:
+        with marker.open("rb") as f:
+            match = re.fullmatch(rb"match:([0-9]+)", f.read(64))
+    except FileNotFoundError:
+        return None
+    return int(match[1]) if match else None
+
+
+def set_favorite(full, enabled, *, match_id=None):
     """调用方持有 library_lock：收藏标记独立于会被赛后识别更新的 .json。"""
     marker = Path(full).with_suffix(".favorite")
     if not enabled:
         marker.unlink(missing_ok=True)
         return
     try:
-        with marker.open("xb"):
-            pass
+        with marker.open("xb") as f:
+            if match_id is not None:
+                f.write(f"match:{match_id}".encode("ascii"))
     except FileExistsError:
-        return
+        if match_id is not None or favorite_owner(full) is None:
+            return
+        # 明确选择保留录像后转为手动收藏，原子替换，始终保有标记。
+        with tempfile.NamedTemporaryFile(dir=marker.parent, delete=False) as f:
+            temp = Path(f.name)
+        try:
+            _replace(temp, marker)
+        finally:
+            temp.unlink(missing_ok=True)
     set_hidden(marker)
 
 

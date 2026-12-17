@@ -33,9 +33,10 @@ from ocr import SMALL_CROP_PARAMS, create_engine, crop, load_config, load_image,
 TEMPLATE_DIR = game_lang.TEMPLATE_DIR
 
 
-def gray_crop(img, box, base, anchor=None):
+def gray_crop(img, box, base, anchor=None, pixel_roi=None):
     """按基准坐标裁一块，缩放成基准分辨率下的大小，转成灰度。anchor：这块界面贴哪条边（见 layout.py）。"""
-    return cv2.cvtColor(crop(img, box, {"base_resolution": base, "upscale": 1}, anchor), cv2.COLOR_BGR2GRAY)
+    return cv2.cvtColor(crop(img, box, {"base_resolution": base, "upscale": 1}, anchor, pixel_roi=pixel_roi),
+                        cv2.COLOR_BGR2GRAY)
 
 
 def outline(gray):
@@ -62,6 +63,9 @@ def match(region, template):
     （2026-10-24 繁体截图：桌面上录像软件黑色的播放器，淘汰画面的参照图比出 1.0）。
     最像的都不到 LOW（所有门槛都比它高）就不用管；够像时只查最像的那个位置平不平（几乎总是不平），
     平的话才把所有平的位置去掉。每帧要比一百多次，这样几乎不多花时间。"""
+    # 此处有意为之 轮廓已是 float32 且后续只读 复用避免每帧重复拷贝
+    region = region.astype(np.float32, copy=False)
+    template = template.astype(np.float32, copy=False)
     result = np.nan_to_num(cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED), copy=False, nan=-1.0)
     _, best, _, (x, y) = cv2.minMaxLoc(result)
     h, w = template.shape[:2]
@@ -102,7 +106,7 @@ class ScreenDetector:
     按配置里的顺序检查，先认出的为准。engine：识别引擎（可以是 ocr.LazyEngine，用到时才加载模型）。
     lang：游戏语言（见 game_lang.py），None 是简体。"""
 
-    def __init__(self, engine, cfg=None, lang=None):
+    def __init__(self, engine, cfg=None, lang=None, roi_overrides=None):
         self.engine = engine
         self.lang = lang or game_lang.DEFAULT
         self.cfg = cfg or load_config("screens.json", lang)
@@ -114,19 +118,40 @@ class ScreenDetector:
         self.looked_alike = 0  # 外观检查通过、跑了识别的次数（统计用）
         self.unchanged = 0  # 外观像、文字轮廓和上次读到关键字时几乎一样，没再读的次数（统计用）
         self.confirmed = {}  # 每种画面最近一次读到关键字时，检查区域的文字轮廓
+        self.roi_overrides = {}
+        if roi_overrides is not None:
+            self.set_roi_overrides(roi_overrides)
 
-    def _region(self, frame, name):
+    def set_roi_overrides(self, roi_overrides):
+        """设置画面检测的像素区域，区域有变化时重新确认关键字。"""
+        rois = roi_overrides or {}
+        overrides = {}
+        for name in self.cfg["screens"]:
+            page_field = "lobby_screen" if screen_of(self.cfg, name) == "lobby" else f"{name}_screen"
+            box = rois.get(f"screen_{name}", rois.get(page_field))
+            if box is not None:
+                overrides[name] = tuple(box)
+        for name in overrides.keys() | self.roi_overrides.keys():
+            if overrides.get(name) != self.roi_overrides.get(name):
+                self.confirmed.pop(name, None)
+                self.confirmed.pop((name, None), None)
+        self.roi_overrides = overrides
+
+    def _region(self, frame, name, *, official=False):
         """检查区域的文字轮廓（缩放成基准尺寸、再按 shrink 缩小）。"""
         spec = self.cfg["screens"][name]
-        gray = gray_crop(frame, spec["roi"], self.cfg["base_resolution"], spec.get("anchor"))
+        gray = gray_crop(frame, spec["roi"], self.cfg["base_resolution"], spec.get("anchor"),
+                         pixel_roi=None if official else self.roi_overrides.get(name))
         return outline(shrunk(gray, spec.get("shrink", 1)))
 
     def _similarity(self, region, name):
         templates = self.templates[name]
         if templates is None:
             return None
-        # 纯色的区域（如黑屏）算不出相似度，当作不像（见 match）
-        return max(float(match(region, t).max()) for t in templates)
+        # 模板大于检查区时 OpenCV 会反过来滑窗给假高分 必须先拦截
+        scores = [float(match(region, t).max()) for t in templates
+                  if t.shape[0] <= region.shape[0] and t.shape[1] <= region.shape[1]]
+        return max(scores, default=-1.0)
 
     def _alike(self, region, name):
         score = self._similarity(region, name)
@@ -149,24 +174,33 @@ class ScreenDetector:
             return False
         return float(np.mean(np.abs(region - before))) <= limit * max(float(np.mean(np.abs(before))), 1e-6)
 
-    def has_keywords(self, frame, name):
+    def has_keywords(self, frame, name, *, official=False):
         """第 2 步：用识别引擎读检查区域，关键字是不是全都在（不管空格和大小写：英文常读成"SQUADELIMINATED"）。
         一个关键字里用"|"隔开几种写法（如新旧赛季的"RP总计|排位点数总计"），有一种在就算。"""
         spec = self.cfg["screens"][name]
-        text = compact("".join(t for t, _ in read_lines(self.engine, frame, spec["roi"], {**self.cfg, **spec})))
+        lines = read_lines(self.engine, frame, spec["roi"], {**self.cfg, **spec},
+                           pixel_roi=None if official else self.roi_overrides.get(name))
+        text = compact("".join(t for t, _ in lines))
         return all(any(compact(k) in text for k in keyword.split("|")) for keyword in spec["keywords"])
 
     def check(self, frame, name):
         """这一帧是不是这个画面：外观像了，再读关键字（文字轮廓和上次读到关键字时几乎一样就不再读）。"""
-        region = self._region(frame, name)
+        if name in self.roi_overrides and screen_of(self.cfg, name) in ("summary", "lobby", "xp") \
+                and self._check(frame, name, official=True):
+            return True  # 先看官方的位置，认不出来再看校准过的
+        return self._check(frame, name)
+
+    def _check(self, frame, name, *, official=False):
+        key = (name, None) if official else name
+        region = self._region(frame, name, official=official)
         if not self._alike(region, name):
             return False
-        if self._same_text(region, name):
+        if self._same_text(region, key):
             self.unchanged += 1
             return True
         self.looked_alike += 1
-        if self.has_keywords(frame, name):
-            self.confirmed[name] = region  # 以后都和读到关键字的这一张比（不跟着往后挪，慢慢变的也比得出来）
+        if self.has_keywords(frame, name, official=official):
+            self.confirmed[key] = region  # 以后都和读到关键字的这一张比（不跟着往后挪，慢慢变的也比得出来）
             return True
         return False
 
@@ -208,6 +242,10 @@ class GameScreens:
         else:
             self.locked = len(self.detectors) == 1
             self.log("游戏语言：改成自动识别" + ("" if self.locked else "，认出下一个画面时定下来"))
+
+    def set_roi_overrides(self, roi_overrides, lang=None):
+        """更新指定语言的画面区域，未指定语言时用当前语言。"""
+        self.detectors[self.lang if lang is None else lang].set_roi_overrides(roi_overrides)
 
     @property
     def cfg(self):

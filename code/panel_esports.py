@@ -29,7 +29,7 @@
 - Evo 自己的播放器：页面先问 GET /esports/play/<选手>?q=清晰度（有哪些清晰度、实际给的是哪一档、播放地址），
   再让播放器连 GET /esports/stream/<选手>（本机中转，flv_relay.py：只听 127.0.0.1、要带面板的口令、一次只播一路，
   开新的一路就停掉上一路；播放器断开就停，不在后台留着）。取地址、连视频服务器都在玩家自己的电脑上
-- Apex 在运行：GET /esports/game（game_detect，只看进程名），页面每 10 秒问一次，正在播时显示黄色提示条
+- Apex 在运行：GET /esports/game（game_detect，只看进程名），页面每 10 秒问一次，正在播时显示提示条
 - 关注（2026-11-20 用户要的；follows.py，名单存在 settings.json）：POST /esports/follow/<选手> 关注 / 取消，
   POST /esports/follow-notify 开 / 关开播通知（托盘里的 Evo 在后台查，follow_alerts.py）；电竞页最上面"我关注的"一块、
   两页上的星星按钮都用它们（_esports_follow.html）
@@ -329,7 +329,7 @@ def team_key(name):
 
 
 def place_class(place):
-    """一局的名次怎么上色：冠军 p1（红）、第 2–3 p2（紫），和战绩页的名次一样；第 4–10 mid（正常的字）；其余 low（淡一级）。"""
+    """一局的名次怎么上色：冠军 p1（实心蓝）、第 2–3 p2（浅一档的蓝），和战绩页的名次一样；第 4–10 mid（正常的字）；其余 low（淡一级）。"""
     return "p1" if place == 1 else "p2" if place <= 3 else "mid" if place <= 10 else "low"
 
 

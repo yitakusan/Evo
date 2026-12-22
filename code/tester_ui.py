@@ -11,11 +11,12 @@ from tkinter import font as tkfont
 from tkinter import ttk
 
 # 颜色：同 panel/static/style.css 的深色
-BG, CARD, INSET = "#0D0F13", "#151820", "#0D0F13"
-TEXT, MUTED, BORDER = "#ECEEF2", "#9AA3B2", "#262C38"
-ACCENT, ACCENT_TEXT, GOOD = "#FF5A5A", "#2A0A0A", "#7CE8B8"
-WARN_TEXT, WARN_BG, WARN_BORDER = "#F4D68A", "#1E1A10", "#5A4A1E"
-NAV_ON = "#1B1F29"
+BG, CARD, INSET = "#0A0B0D", "#16181D", "#0A0B0D"
+TEXT, MUTED, BORDER = "#FFFFFF", "#B1B1B2", "#313234"
+ACCENT, GOOD = "#6B98F2", "#6B98F2"
+PRIMARY, ACCENT_TEXT = "#0F47C4", "#FFFFFF"  # 主按钮、选中的一格：蓝底白字
+WARN_TEXT, WARN_BG, WARN_BORDER = "#FFFFFF", "#16181D", "#6B98F2"  # 提醒不用黄色：描一圈蓝边
+NAV_ON = "#313234"
 
 STEPS = ["档案", "选项目", "录制", "收尾", "完成"]
 REFRESH_MS = 200
@@ -107,9 +108,9 @@ class TesterUiMixin:
 
     def button(self, parent, text, command, primary=False):
         return tk.Button(parent, text=text, command=command, font=self.f_bold if primary else self.f_body,
-                         fg=ACCENT_TEXT if primary else TEXT, bg=ACCENT if primary else CARD,
+                         fg=ACCENT_TEXT if primary else TEXT, bg=PRIMARY if primary else CARD,
                          activeforeground=ACCENT_TEXT if primary else TEXT,
-                         activebackground="#FF7A7A" if primary else NAV_ON, relief="flat", bd=0,
+                         activebackground="#1A56D6" if primary else NAV_ON, relief="flat", bd=0,
                          padx=18, pady=7, cursor="hand2", highlightthickness=1, highlightbackground=BORDER,
                          highlightcolor=TEXT, disabledforeground=MUTED)
 
@@ -188,7 +189,7 @@ class TesterUiMixin:
         return box
 
     def choices(self, parent, options, variable, on_pick=None, bg=CARD):
-        """一排几个选项按钮（对 / 不对 / 记不清……），选中的那个填成红色（同"打包"等主按钮；Windows 上按钮的边框颜色
+        """一排几个选项按钮（对 / 不对 / 记不清……），选中的那个填成蓝色（同"打包"等主按钮；Windows 上按钮的边框颜色
         改不了，只加粗看不出来）。还没选时都不选中。比原来的小圆圈显眼（2026-11-12）。
         on_pick(值)：选了以后（显示改数字的格子等）。返回这一排。"""
         row = tk.Frame(parent, bg=bg)
@@ -203,7 +204,7 @@ class TesterUiMixin:
             for value, b in buttons.items():
                 on = value == variable.get()
                 b.config(font=self.f_bold if on else self.f_body, fg=ACCENT_TEXT if on else TEXT,
-                         bg=ACCENT if on else NAV_ON, activeforeground=ACCENT_TEXT if on else TEXT,
+                         bg=PRIMARY if on else NAV_ON, activeforeground=ACCENT_TEXT if on else TEXT,
                          activebackground="#FF7A7A" if on else BORDER)
             if on_pick is not None:
                 on_pick(variable.get())

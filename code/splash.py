@@ -1,4 +1,4 @@
-"""Evo 窗口的启动画面：窗口刚出来、网页还没画好的那一两秒，显示标题栏、图标、「APEX 爱好者」和一条来回走的细加载条，不是一块黑。
+"""Evo 窗口的启动画面：窗口刚出来、网页还没画好的那一两秒，显示标题栏、E 标、「APEX 爱好家」和一条来回走的细加载条，不是一块黑。
 
 - 为什么会有这一两秒：窗口进程打开窗口以后，WebView2（Edge 内核）要先启动自己的浏览器进程，再加载、画出面板网页
   （2026-11-21 量过：源码运行时窗口出来以后约 0.5 秒，打包版、电脑忙的时候更久）
@@ -7,46 +7,49 @@
   网页一直没来调（出错页等）：加载完 2 秒后也拿掉；最多盖 15 秒
 - 颜色跟着面板的主题：网页把现在选的主题告诉窗口（WindowApi.remember_theme，记在 settings.json 的 window_theme），
   下次打开时用它；没记过或选的是"跟随系统"，看 Windows 的深浅色设置
-- 那行字（TAGLINE，2026-11-22 用户定的样子和字体）：APEX 用 Cinzel，爱好者用思源宋体（Noto Serif SC）ExtraLight，
-  assets/splash/ 里是只含这几个字的小字体文件（OFL 许可，python tools/splash_fonts.py 从 Google Fonts 取，改字以后重新取）；
-  标题栏的 EVO 用面板自己的 Chakra Petch
+- 那行字（TAGLINE，照设计规范 2.1："APEX 爱好家"，不写"爱好者"）：APEX 用面板自己的 Chakra Petch，爱好家用 Windows
+  自带的微软雅黑 UI；这台电脑没有雅黑就不画这行字，别的照样画
+- E 标（mark_image）和 panel/templates/_logo.html 是同样的两块形状、同样的颜色，不读图片文件
 """
 
 import ctypes
 import io
 import math
+import os
 import time
 import winreg
 from ctypes import wintypes
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-import icons
-from paths import ASSETS_DIR, PANEL_DIR
+from paths import PANEL_DIR
 
 THEME_CHOICES = ("dark", "light", "system")  # 和 base.html 的 evoTheme() 一样
-# 和 panel/static/style.css 里两个主题的颜色一样
+# 和 panel/static/style_base.css 里两个主题的颜色一样。那边半透明的（边框、灰字），这里写叠在底色上以后的颜色
 THEMES = {
-    "dark": {"bg": "#0D0F13", "titlebar": "#08090C", "border": "#262C38", "muted": "#9AA3B2", "track": "#1B1F29"},
-    "light": {"bg": "#F6F6F3", "titlebar": "#EAEAE5", "border": "#E4E4DF", "muted": "#5F6670", "track": "#E7E7E2"},
+    "dark": {"bg": "#0A0B0D", "titlebar": "#0A0B0D", "border": "#313234", "text": "#FFFFFF", "muted": "#B1B1B2", "accent": "#6B98F2"},
+    "light": {"bg": "#FFFFFF", "titlebar": "#FFFFFF", "border": "#DDDDDD", "text": "#0A0B0D", "muted": "#58595A", "accent": "#0F47C4"},
 }
-BAR_COLOR = "#3B9EFF"  # 图标最上面那一条的蓝色
+# E 标的两块（_logo.html 的 viewBox="256 240 512 544"）：竖笔加下横用字的颜色，上横用蓝色
+MARK_BOX = (256, 240, 512, 544)
+MARK_BODY = [(256, 240), (384, 240), (384, 456), (664, 456), (600, 568), (384, 568), (384, 672), (568, 672), (504, 784), (256, 784)]
+MARK_TOP = [(384, 240), (768, 240), (704, 352), (384, 352)]
 
-FONT_DIR = ASSETS_DIR / "splash"
-# 下面的大小都是网页里的像素（style.css），画的时候按 Windows 的缩放比例放大
-TAGLINE = [  # (字, 字体文件, 字号, 字间距)；改了字要重新运行 tools/splash_fonts.py
-    ("APEX", "Cinzel-tagline.ttf", 20, 5),
-    ("爱好者", "NotoSerifSC-ExtraLight-tagline.ttf", 20, 4),
-]
-TAGLINE_GAP = 10  # APEX 和爱好者之间
-ICON = 96
+LATIN = PANEL_DIR / "static" / "fonts" / "ChakraPetch-700.woff2"
+CJK = (Path(os.environ.get("WINDIR") or r"C:\Windows") / "Fonts" / "msyh.ttc", 1)  # 这个文件里第 2 个是"微软雅黑 UI"
+# 下面的大小都是网页里的像素（style_base.css），画的时候按 Windows 的缩放比例放大
+TAGLINE = [("APEX", LATIN, 20, 1), ("爱好家", CJK, 20, 2)]  # (字, 字体文件, 字号, 字间距)
+TAGLINE_GAP = 7  # APEX 和爱好家之间：一个空格
+ICON = 72  # E 标的高
 GAP = 24  # 图标、字、加载条之间
 BAR_W, BAR_H = 110, 2
 BAR_SEGMENT = 0.4  # 走动的那一段占整条的多少
 BAR_PERIOD = 1.1  # 从左走到右一趟几秒
 TITLEBAR_H = 34  # 含下边框 1 像素（.titlebar）
-TITLE_PAD, TITLE_ICON, TITLE_GAP = 12, 18, 8
-TITLE_FONT = (PANEL_DIR / "static" / "fonts" / "ChakraPetch-700.woff2", 12, 2)  # .titlebar-name：字体、字号、字间距
+TITLE_PAD, TITLE_ICON, TITLE_GAP = 20, 16, 12  # .titlebar-drag 的左边距、.e-mark 的高、两者的间隔
+TITLE = "EVO TRACKER"
+TITLE_FONT = (LATIN, 13, 13 * 0.14)  # .titlebar-name：字体、字号、字间距
 WIN_BTN_W, WIN_ICON = 46, 10  # .win-btn 和里面的小图标
 FALLBACK_AFTER_LOAD = 2.0  # 网页加载完了却一直没调 page_shown：几秒后也拿掉
 GIVE_UP = 15.0  # 最多盖这么久
@@ -82,10 +85,16 @@ def animations_on():
     return bool(on.value)
 
 
+def load_font(file, size):
+    """字体文件（一个路径；.ttc 里有好几个字体时写 (路径, 第几个)）→ PIL 的字体。"""
+    path, index = file if isinstance(file, tuple) else (file, 0)
+    return ImageFont.truetype(str(path), size, index=index)
+
+
 def text_image(parts, scale, color, gap=0):
     """几段字画成一张透明底的图，各段基线对齐。parts：[(字, 字体文件, 字号, 字间距)]，大小按网页像素 × scale。"""
-    runs = [(text, ImageFont.truetype(str(path), max(1, round(size * scale))), spacing * scale)
-            for text, path, size, spacing in parts]
+    runs = [(text, load_font(file, max(1, round(size * scale))), spacing * scale)
+            for text, file, size, spacing in parts]
     ascent = max(font.getmetrics()[0] for _, font, _ in runs)
     descent = max(font.getmetrics()[1] for _, font, _ in runs)
     places, x = [], 0.0
@@ -102,6 +111,25 @@ def text_image(parts, scale, color, gap=0):
     return img
 
 
+def tagline_image(scale, color):
+    """那行字的图。字体打不开（这台电脑没有雅黑）就给一张 1×1 的空图：标语不能只写半句，也不换别的字。"""
+    try:
+        return text_image(TAGLINE, scale, color, TAGLINE_GAP)
+    except OSError:
+        return Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+
+
+def mark_image(height, body, top):
+    """E 标画成 height 像素高的透明底图。先画 4 倍大再缩小，斜边才不会一格一格的。"""
+    left, up, w, h = MARK_BOX
+    k = 4 * height / h
+    img = Image.new("RGBA", (round(w * k), round(h * k)), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    for points, color in ((MARK_BODY, body), (MARK_TOP, top)):
+        draw.polygon([((x - left) * k, (y - up) * k) for x, y in points], fill=color)
+    return img.resize((round(w * height / h), height), Image.LANCZOS)
+
+
 def bar_segment(elapsed, width, segment=BAR_SEGMENT, period=BAR_PERIOD):
     """加载条上走动的那一段：返回 (左, 右)，相对于整条的左端，已经截在条里；这一刻正好在条外面时返回 None。"""
     p = (elapsed % period) / period
@@ -113,16 +141,16 @@ def bar_segment(elapsed, width, segment=BAR_SEGMENT, period=BAR_PERIOD):
 
 
 def layout(width, height, scale, sizes):
-    """启动画面上各样东西的位置（窗口里的实际像素）。sizes：{"icon": 边长, "tagline": (宽, 高)}。
+    """启动画面上各样东西的位置（窗口里的实际像素）。sizes：{"icon": (宽, 高), "tagline": (宽, 高)}。
     返回 {"titlebar": 高, "line": 边框粗细, "icon": (x, y), "tagline": (x, y), "bar": (x, y, 宽, 高), "buttons": [左边的 x…]}"""
     th, line = round(TITLEBAR_H * scale), max(1, int(scale))
-    icon, (tw, tag_h) = sizes["icon"], sizes["tagline"]
+    (iw, icon), (tw, tag_h) = sizes["icon"], sizes["tagline"]
     gap, bw, bh = round(GAP * scale), round(BAR_W * scale), max(1, round(BAR_H * scale))
     top = th + (height - th - (icon + gap + tag_h + gap + bh)) // 2  # 一组东西在标题栏下面的地方上下居中
     btn = round(WIN_BTN_W * scale)
     return {
         "titlebar": th, "line": line,
-        "icon": ((width - icon) // 2, top),
+        "icon": ((width - iw) // 2, top),
         "tagline": ((width - tw) // 2, top + icon + gap),
         "bar": ((width - bw) // 2, top + icon + gap + tag_h + gap, bw, bh),
         "buttons": [width - 3 * btn, width - 2 * btn, width - btn],
@@ -160,19 +188,14 @@ class Splash:
         self._gone = False
         self._bar = None  # 加载条在窗口里的位置，动的时候只重画这一块
 
-        s, muted = self.scale, self.colors["muted"]
-        big = icons.base_icon(256)[0]  # 原图 1024 像素，读一次约 20 毫秒（窗口会晚出来这么久）：只读一次，再缩成两种大小
-        logo = big.resize((round(ICON * s),) * 2, Image.LANCZOS)
-        title_icon = big.resize((round(TITLE_ICON * s),) * 2, Image.LANCZOS)
-        font, size, spacing = TITLE_FONT
+        s, text, accent = self.scale, self.colors["text"], self.colors["accent"]
         self.images = {
-            "icon": _bitmap(logo),
-            "title_icon": _bitmap(title_icon),
-            "title": _bitmap(text_image([("EVO", font, size, spacing)], s, muted)),
-            "tagline": _bitmap(text_image([(t, FONT_DIR / f, z, sp) for t, f, z, sp in TAGLINE], s, muted, TAGLINE_GAP)),
+            "icon": _bitmap(mark_image(round(ICON * s), text, accent)),
+            "title_icon": _bitmap(mark_image(round(TITLE_ICON * s), text, accent)),
+            "title": _bitmap(text_image([(TITLE, *TITLE_FONT)], s, text)),
+            "tagline": _bitmap(tagline_image(s, self.colors["muted"])),
         }
-        self.brushes = {name: SolidBrush(ColorTranslator.FromHtml(value))
-                        for name, value in {**self.colors, "accent": BAR_COLOR}.items()}
+        self.brushes = {name: SolidBrush(ColorTranslator.FromHtml(value)) for name, value in self.colors.items()}
 
         # PictureBox：自带双缓冲，加载条动起来不闪。但双缓冲的控件第一次画好之前那一块是空的，窗口刚出来时会白一下
         # （2026-11-22 截图看到约 30–60 毫秒）：先让它像普通控件一样立刻用底色铺满背景，第一次画完再换回去（_paint）
@@ -213,7 +236,7 @@ class Splash:
         g, b, s = e.Graphics, self.brushes, self.scale
         w, h = self.box.ClientSize.Width, self.box.ClientSize.Height
         im = self.images
-        at = layout(w, h, s, {"icon": im["icon"].Width, "tagline": (im["tagline"].Width, im["tagline"].Height)})
+        at = layout(w, h, s, {name: (im[name].Width, im[name].Height) for name in ("icon", "tagline")})
         th, line = at["titlebar"], at["line"]
         inner = th - line  # 标题栏去掉下边框，图标和字在这里面上下居中
 
@@ -240,7 +263,7 @@ class Splash:
         self._draw(g, im["icon"], *at["icon"])
         self._draw(g, im["tagline"], *at["tagline"])
         bx, by, bar_w, bar_h = self._bar = at["bar"]
-        g.FillRectangle(b["track"], bx, by, bar_w, bar_h)
+        g.FillRectangle(b["border"], bx, by, bar_w, bar_h)
         part = bar_segment(time.perf_counter() - self._t0, bar_w) if self.animate else None
         if part:
             g.FillRectangle(b["accent"], bx + part[0], by, part[1] - part[0], bar_h)

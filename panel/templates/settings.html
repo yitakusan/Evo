@@ -658,7 +658,7 @@
      APEX DATA TOOLBOX · 薄荷佬（2026-12-02 用户要的）点了用浏览器打开他的网站。
      贡献者（2026-12-03 用户要的）：GitHub 上合并 PR 最多的前五名（panel_settings.CONTRIBUTORS，发版时数好打进安装包，不联网）；
      样子是用户从三种里选的"排行榜"（参考 React Bits 的 Spotlight Card、Animated List，代码自己写的）：一人一行 名次、头像、名字、
-     PR 数，前三名金银铜，鼠标在哪行哪行亮一圈光（下面脚本里的 credit-spot）。没有头像图片时显示名字的第一个字；名单空了不显示。
+     PR 数，前三名的名次是蓝的，第一名垫着底色。没有头像图片时显示名字的第一个字；名单空了不显示。
      排行榜只列前 CONTRIB_TOP 名；合并过 PR 的人更多时下面一行"查看全部贡献者（还有 N 位）"（2026-12-04 用户要的），点了展开一排头像，
      顺序接着排行榜，名字在鼠标放上去或 Tab 选中时的小提示里（读屏念名次、名字、PR 数）。用 details，不用脚本 #}
   {% macro credit_avatar(src, name, cls, size, lazy=false) -%}
@@ -669,7 +669,7 @@
     <div class="credit credit-devs">
       <h3 class="setting-name">开发者</h3>
       {% for dev in developers %}
-      <a class="credit-dev credit-spot" href="{{ dev.url }}" target="_blank" rel="noopener noreferrer"
+      <a class="credit-dev" href="{{ dev.url }}" target="_blank" rel="noopener noreferrer"
          aria-label="{{ dev.name }}（{{ dev.role }}），用浏览器打开 GitHub 主页">
         {{ credit_avatar(dev.avatar, dev.name, "credit-dev-av", 44) }}
         <span class="credit-dev-text">
@@ -684,7 +684,7 @@
       <h3 class="setting-name credit-head">贡献者 <small>合并的 PR</small></h3>
       <ol class="contrib-board">
         {% for c in contributors %}
-        <li><a class="contrib-row credit-spot{% if loop.index <= 3 %} contrib-top{{ loop.index }}{% endif %}" href="{{ c.url }}"
+        <li><a class="contrib-row{% if loop.index <= 3 %} contrib-top{{ loop.index }}{% endif %}" href="{{ c.url }}"
                target="_blank" rel="noopener noreferrer"
                aria-label="第 {{ loop.index }} 名 {{ c.login }}，合并了 {{ c.merged }} 个 PR，用浏览器打开 GitHub 主页">
           <span class="contrib-rank" aria-hidden="true">{{ loop.index }}</span>
@@ -725,7 +725,7 @@
           <span class="partner-name">派圈助手</span>
         </button></li>
         {% endif %}
-        {# 叶子和电竞页「训练赛积分」最底下的署名是同一个（薄荷绿，.pw-*），装在和派圈助手图标一样大的圆角方块里 #}
+        {# 叶子和电竞页「训练赛积分」最底下的署名是同一个（薄荷绿，.pw-*），和派圈助手的图标一样大 #}
         <li><a class="partner-btn partner-link" href="{{ data_partner.url }}" target="_blank" rel="noopener noreferrer"
                title="{{ data_partner.name }} · {{ data_partner.author }}"
                aria-label="{{ data_partner.name }} · {{ data_partner.author }}，用浏览器打开他的网站">
@@ -904,17 +904,5 @@
       if (live) live.textContent = "";
     });
   });
-  // 鸣谢卡片：鼠标在哪一行，哪一行亮一圈光（只改两个 CSS 变量，样子在 style.css 的 .credit-spot）
-  (function () {
-    var card = document.querySelector(".credits-card");
-    if (!card) return;
-    card.addEventListener("pointermove", function (e) {
-      var row = e.target.closest(".credit-spot");
-      if (!row) return;
-      var box = row.getBoundingClientRect();
-      row.style.setProperty("--mx", (e.clientX - box.left) + "px");
-      row.style.setProperty("--my", (e.clientY - box.top) + "px");
-    });
-  })();
 </script>
 {% endblock %}

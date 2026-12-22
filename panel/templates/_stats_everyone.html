@@ -4,7 +4,7 @@
    其余由 _stats_everyone_cards.html、_stats_everyone_tables.html 拿去用。 -#}
 {% from "_legend.html" import legend_icon, combo_icons %}
 
-{# 你和全体比：好的绿色、差的红色，旁边有箭头和读屏文字（不只靠颜色） #}
+{# 你和全体比：好的蓝色、差的灰色，旁边有箭头和读屏文字（不只靠颜色） #}
 {% macro versus(vs) -%}
 {%- if vs == 'better' -%}
 <svg class="vs-mark" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1.5 L9 7.5 L1 7.5 Z" fill="currentColor"/></svg><span class="sr-only">（比全体好）</span>

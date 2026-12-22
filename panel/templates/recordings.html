@@ -36,6 +36,16 @@
   </div>
 </div>
 {% endmacro %}
+{# 全部 / 只看收藏：也是筛选，和类型、传奇放在一起；一段录像都没有收藏时筛选表单不出来，单独留着它，好点回"全部" #}
+{% macro favorite_seg() %}
+<div class="filter">
+  <span class="label">收藏</span>
+  <div class="seg" role="group" aria-label="录像筛选">
+    <a href="{{ all_href }}"{% if not favorites_only %} class="on" aria-current="page"{% endif %}>全部</a>
+    <a href="{{ fav_href }}"{% if favorites_only %} class="on" aria-current="page"{% endif %}>只看收藏</a>
+  </div>
+</div>
+{% endmacro %}
 <section class="card list-card rec-list" id="rec-list" aria-labelledby="h-rec">
   <div class="card-head">
     {# 刷新跟标题在一起：默认窗口（1280）里右边那组按钮放不下它，放进那组会单独掉到下一行最左边 #}
@@ -44,13 +54,6 @@
       {{ page_refresh('刷新录像') }}
     </div>
     <div class="rec-head-side">
-      {% if has_recordings %}<span class="note">共 <span class="num">{{ total }}</span> · 收藏 <span class="num">{{ favorite_used }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起，收藏的不删</span>{% endif %}
-      {% if has_recordings or favorites_only %}
-      <div class="seg" role="group" aria-label="录像筛选">
-        <a href="{{ all_href }}"{% if not favorites_only %} class="on" aria-current="page"{% endif %}>全部</a>
-        <a href="{{ fav_href }}"{% if favorites_only %} class="on" aria-current="page"{% endif %}>只看收藏</a>
-      </div>
-      {% endif %}
       {% if items %}<button type="button" class="btn" id="rec-select-btn" aria-controls="rec-bulk-bar" hidden>批量删除</button>
       <button type="button" class="btn rec-range-btn" id="rec-range-btn" aria-label="按日期清理这一段录像" hidden>按日期清理…</button>{% endif %}
       <form method="post" action="{{ url_for('recordings.show') }}">
@@ -60,6 +63,7 @@
       </form>
     </div>
   </div>
+  {% if has_recordings %}<p class="note rec-usage">共 <span class="num">{{ total }}</span> · 收藏 <span class="num">{{ favorite_used }}</span> · 上限 <span class="num">{{ limit }}</span>，超过从最旧的删起，收藏的不删</p>{% endif %}
 
   {% if protected_at_limit and enabled %}{# 录像关着时不录新的、也不会自动清理，设置页的"硬盘上限"也不显示：不提醒 #}
   <p class="banner-warn rec-limit-note" id="rec-protected-warning"><span class="grow">收藏和快速剪辑共占 <span class="num">{{ protected_used }}</span>，{% if protected_over %}已达到上限{% else %}再录一局（约 <span class="num">{{ match_size }}</span>）就超过上限{% endif %}。新录的未收藏录像也可能被自动清理。可<a class="banner-link" href="{{ url_for('settings.page') }}#rec-limit">调高硬盘上限</a>或取消收藏。</span></p>
@@ -71,6 +75,7 @@
   <form method="get" action="{{ url_for('recordings.page') }}" class="rec-filters" id="rec-filters">
     <input type="hidden" name="type" value="{{ filters.type }}">
     {% if favorites_only %}<input type="hidden" name="favorites" value="1">{% endif %}{# 在"只看收藏"里点"筛选"不会跳回"全部" #}
+    {{ favorite_seg() }}
     <div class="filter">
       <span class="label">类型</span>
       <div class="seg" role="group" aria-label="录像类型">
@@ -112,30 +117,34 @@
       </select>
     </label>
     {% endif %}
-    <label class="filter">
-      <span class="label">从</span>
-      <input type="date" name="from" value="{{ filters.from.isoformat() if filters.from else '' }}" aria-label="开始日期">
-    </label>
-    <label class="filter">
-      <span class="label">到</span>
-      <input type="date" name="to" value="{{ filters.to.isoformat() if filters.to else '' }}" aria-label="结束日期">
-    </label>
+    {# 日期：开始、结束、两个快捷的放在一块，窗口窄了一起换行（原来"从""到"会被拆到两行，"最近 7 天"在更下面一行） #}
+    <div class="filter" role="group" aria-labelledby="rf-date">
+      <span class="label" id="rf-date">日期</span>
+      <div class="rec-bounds">
+        <input type="date" name="from" value="{{ filters.from.isoformat() if filters.from else '' }}" aria-label="开始日期">
+        <span class="rec-bounds-word" aria-hidden="true">–</span>
+        <input type="date" name="to" value="{{ filters.to.isoformat() if filters.to else '' }}" aria-label="结束日期">
+        <span class="rec-quick">最近</span>
+        {% for name, href in quick %}<a class="btn-text rec-quick-link" href="{{ href }}">{{ name }}</a>{% endfor %}
+      </div>
+    </div>
     {# 名次、击杀、伤害区间（PR #120）：两个数字框，空着是不限；看的是对上的战绩，没对上、读不出的局不算符合 #}
     {{ bounds("placement", "名次", "pmin", "pmax", 1, 60, "名次从第几名", "名次到第几名", before="第", after="名") }}
     {{ bounds("kills", "击杀", "kmin", "kmax", 0, 999, "击杀至少", "击杀最多") }}
     {{ bounds("damage", "伤害", "dmin", "dmax", 0, 999999, "伤害至少", "伤害最多", wide=true) }}
-    <button type="submit" class="btn" aria-label="按选的条件筛选录像">筛选</button>
   </form>
+  {# 这一行：左边筛选、清除、筛出几个，右边对着筛出来的这些做的事 #}
   <div class="rec-filters-bar">
-    <span class="rec-quick">最近</span>
-    {% for name, href in quick %}<a class="btn-text rec-quick-link" href="{{ href }}">{{ name }}</a>{% endfor %}
-    <p class="rec-count" role="status" aria-atomic="true">筛出 <span class="num">{{ items | length }}</span> 个 / 共 <span class="num">{{ all_count }}</span> 个</p>
+    <button type="submit" class="btn" form="rec-filters" aria-label="按选的条件筛选录像">筛选</button>
     <a class="btn-text rec-clear" href="{{ clear_href }}" id="rec-clear" aria-label="清除筛选，显示全部录像">清除筛选</a>
+    <p class="rec-count" role="status" aria-atomic="true">筛出 <span class="num">{{ items | length }}</span> 个 / 共 <span class="num">{{ all_count }}</span> 个</p>
     {% if items %}{# 导出 JSON、删除筛选结果（PR #120）：对着筛出来的这些；多选时藏起来（多选条里有自己的"导出 JSON"） #}
     <a class="btn rec-filter-act" href="{{ export_href }}" id="rec-export">导出 JSON</a>
     {% if purge %}<button type="button" class="btn btn-danger rec-filter-act" id="rec-filter-delete" aria-haspopup="dialog" hidden>删除筛选结果…</button>{% endif %}
     {% endif %}
   </div>
+  {% elif favorites_only %}
+  <div class="rec-filters">{{ favorite_seg() }}</div>
   {% endif %}
 
   {% if not items %}

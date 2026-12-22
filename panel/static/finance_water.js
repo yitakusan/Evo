@@ -36,7 +36,7 @@
   function colors() {
     var s = getComputedStyle(document.documentElement);
     function num(name, fallback) { var v = parseFloat(s.getPropertyValue(name)); return isNaN(v) ? fallback : v; }
-    return { rgb: s.getPropertyValue("--water-rgb").trim() || "76, 154, 255",
+    return { rgb: s.getPropertyValue("--water-rgb").trim() || "15, 71, 196",
              top: num("--water-top", 0.16), bottom: num("--water-bottom", 0.26), line: num("--water-line", 0.7),
              bad: s.getPropertyValue("--bad").trim() || "#FF8A8A" };
   }

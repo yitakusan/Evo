@@ -6,7 +6,7 @@
    录入模式、待核对、保存过的历史赛季 #}
 {% set here = url_for('seasons.page', kind=None if kind == 'all' else kind) %}
 
-{# 15 个数的输入框（三行五列）。对不上的格子：黄框、aria-invalid，读屏软件念到时连着念原因；约数在名字后面标"约" #}
+{# 15 个数的输入框（三行五列）。对不上的格子：蓝框、aria-invalid，读屏软件念到时连着念原因；约数在名字后面标"约" #}
 {% macro number_form(c, next) %}
 <form method="post" action="{{ url_for('seasons.save', stat_id=c.id) }}" id="f-{{ c.id }}" class="season-grid"
       aria-label="{{ c.title }}的 15 个数">
@@ -42,9 +42,14 @@
   {% with tab='seasons' %}{% include "_stats_tabs.html" %}{% endwith %}
 </div>
 
+{# 录入历史赛季：还没有保存过的、正在录入时排在最上面；平时看的是下面的表，录入收到表格后面 #}
+{% macro mode_card() %}
 <section class="card settings-card season-mode" aria-label="录入历史赛季数据">
   {{ import_box(mode, here) }}
 </section>
+{% endmacro %}
+{% set mode_first = mode.active or not saved_count %}
+{% if mode_first %}{{ mode_card() }}{% endif %}
 
 {% if pending %}
 <section class="season-section" id="pending" aria-labelledby="h-pending">
@@ -56,7 +61,7 @@
       <button type="submit" class="btn btn-primary" {{ 'disabled' if not clean }}>保存全部没问题的（{{ clean }} 项）</button>
     </form>
   </div>
-  <p class="setting-desc season-help">和游戏里对一下：对不上的格子标了黄框，原因写在上面。改好点"保存"；不是你的、或者读错了就删除。</p>
+  <p class="setting-desc season-help">和游戏里对一下：对不上的格子标了蓝框，原因写在上面。改好点"保存"；不是你的、或者读错了就删除。</p>
   <div class="season-cards">
     {% for c in pending %}
     <article class="card season-card{{ ' has-issues' if c.issues }}" id="season-{{ c.id }}" aria-labelledby="t-{{ c.id }}">
@@ -154,6 +159,7 @@
   {% endif %}
 </section>
 
+{% if not mode_first %}{{ mode_card() }}{% endif %}
 {% endblock %}
 
 {% block scripts %}

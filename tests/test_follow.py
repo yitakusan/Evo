@@ -123,11 +123,11 @@ def credits_checks(client):
     blank = r'target="_blank" rel="noopener noreferrer"'
     dev_block = re.search(r'<div class="credit credit-devs">.*?</a>\s*</div>', credits, re.S)
     dev_block = dev_block.group(0) if dev_block else ""
-    devs = re.findall(r'<a class="credit-dev credit-spot" href="([^"]+)" ' + blank + r'\s+aria-label="([^"]+)">'
+    devs = re.findall(r'<a class="credit-dev" href="([^"]+)" ' + blank + r'\s+aria-label="([^"]+)">'
                       r'.*?<span class="credit-dev-name">([^<]+)</span>', dev_block, re.S)
     contrib_block = re.search(r'<div class="credit credit-contributors">.*?</ol>', credits, re.S)
     contrib_block = contrib_block.group(0) if contrib_block else ""
-    rows = re.findall(r'<a class="contrib-row credit-spot( contrib-top\d)?" href="([^"]+)"\s+' + blank + r'\s+aria-label="([^"]+)">'
+    rows = re.findall(r'<a class="contrib-row( contrib-top\d)?" href="([^"]+)"\s+' + blank + r'\s+aria-label="([^"]+)">'
                       r'\s*<span class="contrib-rank" aria-hidden="true">(\d)</span>\s*(<img [^>]+>|<span [^>]+>[^<]*</span>)'
                       r'\s*<span class="contrib-name">([^<]+)</span>'
                       r'\s*<span class="contrib-count" aria-hidden="true"><span class="num">(\d+)</span>PR</span>', contrib_block)
@@ -139,7 +139,7 @@ def credits_checks(client):
     _, many = card(partner_qr=lambda: panel_app.PARTNER_QR, CONTRIBUTORS=crowd)
     more = re.search(r'<details class="contrib-more">.*?</details>', many, re.S)
     more = more.group(0) if more else ""
-    many_rows = re.findall(r'<a class="contrib-row ', many)
+    many_rows = re.findall(r'<a class="contrib-row[ "]', many)
     wall = re.findall(r'<a class="contrib-wall-item" href="([^"]+)" ' + blank + r'\s+data-tip="([^"]+)"\s+aria-label="([^"]+)">'
                       r'\s*(<img [^>]+>|<span [^>]+>[^<]*</span>)\s*</a>', more)
     thanks = re.search(r'<ul class="thanks-list">(.*?)</ul>', credits, re.S)
@@ -166,7 +166,6 @@ def credits_checks(client):
             and avatars[3] == '<span class="credit-av credit-av-letter contrib-av" aria-hidden="true">w</span>'
             and all('alt=""' in av for _, _, _, _, av, _, _ in rows[:3]),
         "开发者没有头像图片时也显示名字的第一个字": '<span class="credit-av credit-av-letter credit-dev-av" aria-hidden="true">黄</span>' in no_avatar,
-        "鸣谢卡片里鼠标在哪行哪行亮一圈光（页面上有改 --mx、--my 的脚本）": "credit-spot" in page and 'setProperty("--mx"' in page,
         "合并过 PR 的不超过 5 人时没有\"查看全部贡献者\"": "contrib-more" not in credits,
         "超过 5 人：排行榜只列前五，下面\"查看全部贡献者（还有 3 位）\"，展开以后是\"收起\"（details 自带展开收起，一开始收着）":
             len(many_rows) == panel_settings.CONTRIB_TOP == 5

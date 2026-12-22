@@ -4,7 +4,7 @@
 {% block style %}
 .hero { display: flex; align-items: center; gap: 40px; }
 .hero-rp .num { display: block; margin-top: 2px; font-size: 44px; font-weight: 700; line-height: 1; }
-.hero .rank { padding-left: 40px; border-left: 1px solid #262C38; }
+.hero .rank { padding-left: 40px; border-left: 1px solid #313234; }
 .games { display: flex; align-items: center; gap: 12px; }
 .games > .label { flex: none; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; }

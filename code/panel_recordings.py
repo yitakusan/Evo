@@ -534,7 +534,7 @@ def filter_options(cards, cond):
 def page():
     """列表：先按 beta（PR #84）的收藏筛选（`?favorites=1`），再按我们自己的筛选条件（type / from / to / days /
     legend / mode / map）过一遍，两个筛选叠加。收藏状态从整局录像旁边的 `.favorite` 读（`recorder.is_favorite`）：
-    读不到的那局不出星标、也不算进“只看收藏”，红字说一声。
+    读不到的那局不出星标、也不算进“只看收藏”，上面说一声。
     “筛出 N 个 / 共 M 个”里的 M 是收藏筛选之后的卡片数（换类型、日期时 M 不变，N 变）。
     列表头的“全部 / 只看收藏”带着现在的筛选条件（`all_href` / `fav_href`），筛选表单带着 favorites=1 的隐藏项；
     会回到列表的表单带着这一页的网址（`list_url`），删除、星标以后回来还是同样的筛选（2026-12-08 审 PR #103）。"""

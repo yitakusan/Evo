@@ -216,19 +216,19 @@
   </div>
 </section>
 
-<dialog id="pack-manual-dialog" class="dialog card" aria-labelledby="pack-manual-title">
+<dialog id="pack-manual-dialog" class="dialog" aria-labelledby="pack-manual-title">
   <form method="post" action="{{ url_for('packs.manual') }}">
     <h2 id="pack-manual-title">手动补记</h2>
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="next" value="{{ list_url(p=page, opened=detail_id) }}">
     {{ fields() }}
     <div class="dialog-actions">
-      <button type="button" class="btn" data-pack-close>取消</button>
+      <button type="button" class="btn-text" data-pack-close>取消</button>
       <button type="submit" class="btn btn-primary">保存</button>
     </div>
   </form>
 </dialog>
-<dialog id="pack-shot-dialog" class="dialog card packs-shot-dialog" aria-labelledby="pack-shot-title">
+<dialog id="pack-shot-dialog" class="dialog packs-shot-dialog" aria-labelledby="pack-shot-title">
   <div class="dialog-body">
     <div class="card-head">
       <h2 id="pack-shot-title">开箱截图</h2>

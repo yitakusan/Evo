@@ -29,7 +29,7 @@
     } catch (e) {}
   })();
 </script>
-<style>html,body{background:#0D0F13}html[data-theme="light"],html[data-theme="light"] body{background:#F6F6F3}</style>
+<style>html,body{background:#0A0B0D}html[data-theme="light"],html[data-theme="light"] body{background:#FFFFFF}</style>
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v=asset_tag) }}">
 {% block head %}{% endblock %}
 </head>
@@ -38,8 +38,8 @@
 {# Evo 窗口没有 Windows 自带的标题栏和边框：这条是自己的标题栏，四边和四角的细条用来改大小（见 app_window.py） #}
 <div class="titlebar">
   <div class="titlebar-drag" id="titlebar-drag">
-    <img src="{{ url_for('app_icon', v=asset_tag) }}" alt="" width="18" height="18">
-    <span class="titlebar-name">EVO</span>
+    {% include "_logo.html" %}
+    <span class="titlebar-name">EVO TRACKER</span>
   </div>
   <button type="button" class="win-btn" data-win="minimize" aria-label="最小化" title="最小化">
     <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5 H10" stroke="currentColor" stroke-width="1"></path></svg>

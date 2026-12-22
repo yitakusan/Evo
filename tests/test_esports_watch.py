@@ -143,7 +143,7 @@ def main():
         "var target = multi() ? cell.node : watchBox;" in raw
         and 'var stageBox = document.querySelector(".watch-stage-box"), screen = $("watch-screen"), watchBox = $("watch");' in raw
         and "if (multi() && st.focus !== cell.index) focusCell(cell.index);" in raw
-        and ".watch-cell:fullscreen { width: 100vw; height: 100vh; background: #050506; }" in css
+        and ".watch-cell:fullscreen { width: 100vw; height: 100vh; background: #0A0B0D; }" in css
         and ".watch-cell:fullscreen .watch-cell-tools, .watch-stage-box.multi .watch-cell:fullscreen::after { display: none; }" in css
         and ".watch-stage-box:fullscreen {" not in css and "stageBox.requestFullscreen()" not in raw)
     wall_row = re.search(r'<div class="watch-wall-row" id="watch-wall-row" hidden>.*?</div>', raw, re.S)
@@ -178,7 +178,7 @@ def main():
     side_brand = re.search(r'<div class="watch-side-brand">.*?</div>', raw, re.S)
     out["全屏时拉出来的那一栏最下面有 Evo 的标志和 evotracker.cn（只是字、不是链接；平时不显示）"] = (
         side_brand is not None and raw.index('id="watch-none"') < side_brand.start() < raw.index("</aside>")
-        and text(side_brand.group(0)) == "EVO evotracker.cn" and 'fill="#3B9EFF"' in side_brand.group(0) and "<a " not in side_brand.group(0)
+        and text(side_brand.group(0)) == "EVO TRACKER evotracker.cn" and 'class="e-mark"' in side_brand.group(0) and "<a " not in side_brand.group(0)
         and ".watch-side-brand { display: none; }" in css and ".watch:fullscreen .watch-side-brand { display: flex;" in css)
     out["顶上那一行最右边能收起 / 展开右边那一栏，记在这台电脑上，画出来之前就收好；收起了播放器变大但不高过窗口"] = (
         '<button type="button" class="watch-side-toggle" id="watch-side-toggle" aria-controls="watch-side" aria-expanded="true" title="收起右边的队伍栏"' in raw
@@ -212,8 +212,8 @@ def main():
         and raw.count('target="_blank" rel="noopener noreferrer"') == 4  # 三个去平台的按钮，加最下面的官网
         and "上一位" not in raw and "下一位" not in raw)
     brand = re.findall(r'<footer class="watch-brand">.*?</footer>', raw, re.S)
-    out["最下面一行：Evo 的标志、标语\"APEX 爱好者\"和官网的网址（用浏览器打开）"] = (
-        len(brand) == 1 and text(brand[0]) == "EVO evotracker.cn APEX 爱好者" and 'fill="#3B9EFF"' in brand[0]  # 原来的图标（蓝色的一横），网址紧挨着
+    out["最下面一行：Evo 的标志、标语\"APEX 爱好家\"和官网的网址（用浏览器打开）"] = (
+        len(brand) == 1 and text(brand[0]) == "EVO TRACKER evotracker.cn APEX 爱好家" and 'class="e-mark"' in brand[0]  # 和标题栏一样的 E 标，网址紧挨着
         and 'href="https://evotracker.cn/" target="_blank" rel="noopener noreferrer"' in brand[0])
     apex = re.findall(r'<div class="watch-apex"[^>]*>.*?</div>', raw, re.S)[0]
     out["Apex 提示条先藏着，写着会占用显卡，有\"继续看\"和\"关闭直播\""] = (

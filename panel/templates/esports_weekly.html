@@ -65,7 +65,7 @@
       </div>
     </div>
 
-    {# 选榜、选地图、选赛区：一排胶囊（放不下就换行），选中的那个实心 #}
+    {# 选榜、选地图、选赛区：一排选项（放不下就换行），选中的那个实心 #}
     <div class="wk-filters">
       <nav class="wk-chips" aria-label="选榜">
         {% for b in boards %}<a class="wk-chip{{ ' on' if b.on }}" href="{{ b.url }}"{% if b.on %} aria-current="true"{% endif %}>{{ b.label }}</a>{% endfor %}

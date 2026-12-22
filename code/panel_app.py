@@ -391,11 +391,6 @@ def _embedded(filename):
     return f"data:{kind};base64,{base64.b64encode(path.read_bytes()).decode()}"
 
 
-@app.template_global()
-def embed_icon():
-    return "data:image/png;base64," + base64.b64encode(icon_png()).decode()
-
-
 def usage_card():
     """右上角「Evo 占用」要的东西（evo_usage.card）：现在的，和最近几局对局中的平均。"""
     return evo_usage.card(app.config["DB"])

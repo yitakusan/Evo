@@ -83,13 +83,21 @@
 {{ follow_card() }}
 {% else %}
 
+{# 统计范围管着整页（段位卡片、走势、六格场均、最近对局、六维图、传奇表现），所以放在页面最上面，和数据页一样 #}
+<div class="filters">
+  <div class="filter">
+    <span class="label">统计范围</span>
+    {{ range_seg('overview') }}
+  </div>
+</div>
+
 <div class="ov-top">
   <section class="card rank-card" aria-label="当前段位">
     {% if share %}<div class="share-corner">{{ share_button('分享') }}</div>{% endif %}
     {% if account_view.all %}
     {# 选了"全部账号"：几个账号的段位混在一起没有意义 #}
     <div class="label">当前段位</div>
-    <div class="rank-empty">段位按账号分开。在右上角选一个账号，就能看到它的段位。</div>
+    <div class="rank-empty">段位按账号分开。在侧边栏选一个账号，就能看到它的段位。</div>
     {% elif rank %}
     {# 自选日期：这段时间里最后读到的段位（不一定是现在的） #}
     <div class="label">{{ '上赛季结束时的段位' if range_key == 'last' else ('这段时间最后的段位' if custom else '当前段位') }} · 截至 {{ rank.as_of }}</div>
@@ -131,10 +139,9 @@
   <section class="card chart-card" aria-label="RP 走势">
     <div class="card-head">
       <h2>RP 走势</h2>
-      {{ range_seg('overview') }}
     </div>
     {% if account_view.all %}
-    <div class="chart-empty">RP 走势按账号分开。在右上角选一个账号查看。</div>
+    <div class="chart-empty">RP 走势按账号分开。在侧边栏选一个账号查看。</div>
     {% elif chart %}
     <div class="chart">
       <svg viewBox="0 0 {{ chart.w }} {{ chart.h }}" preserveAspectRatio="none" role="img" aria-label="{{ ranges[range_key] if dated else '最近' }} {{ chart.count }} 局的段位分数走势">

@@ -37,8 +37,8 @@
 <header class="side" id="side">
   <div class="side-head">
     <div class="brand">
-      <img src="{{ url_for('app_icon', v=asset_tag) }}" alt="" width="30" height="30">
-      <span class="brand-name">EVO</span>
+      {% include "_logo.html" %}
+      <span class="brand-name">EVO TRACKER</span>
     </div>
     <div class="side-head-btns">
       {{ bell_link('side-bell-top') }}
@@ -167,7 +167,7 @@
     {% for part in ('nav-main', 'nav-fixed') %}
     <div class="{{ part }}">
     {% for endpoint, label in nav if (endpoint in nav_fixed) == (part == 'nav-fixed') %}
-    {# 选中那一项的底色是单独的一块（nav-pill，左边的红色竖条也在它上面）：从别的页面切过来时，它从上一页的那一项滑过来（下面的脚本量出距离，见 style.css 的"动效"）。
+    {# 选中那一项的底色是单独的一块（nav-pill，左边的蓝色竖条也在它上面）：从别的页面切过来时，它从上一页的那一项滑过来（下面的脚本量出距离，见 style.css 的"动效"）。
        电竞页的子页（训练赛积分 2026-12-01、每周总结 2026-12-05）、工具页里的各个工具（启动项，2026-12-02）、数据页的「赛季」标签（2026-12-03 从侧边栏并进去的）
        也算在"电竞""工具""数据"上：选中、但读屏念的是"当前一组"，不是"当前页" #}
     {% set exact = request.endpoint == endpoint %}

@@ -71,8 +71,6 @@ Evo 使用了以下第三方库，它们各自的许可证随库一起放在 _in
   Flask（BSD）、Pillow（MIT-CMU）、dxcam（MIT）、mss（MIT，dxcam 用不了时截屏）、PP-OCR 模型（Apache 2.0）、
   cryptography（Apache 2.0 / BSD，内含 OpenSSL，传到手机时生成临时证书）、psutil（BSD，传到手机时列网卡）
 - 面板字体 Chakra Petch：SIL Open Font License 1.1，见 _internal/panel/static/fonts/OFL.txt
-- 窗口启动画面上那行字的字体 Cinzel、思源宋体（Noto Serif SC，都只含用到的几个字）：SIL Open Font License 1.1，
-  见 _internal/assets/splash/OFL.txt
 - 面板里传奇名字前的小头像：来自 Apex Legends Wiki（https://apexlegends.wiki.gg/），不适用 AGPL-3.0，
   每个文件的许可不一样，见 _internal/panel/static/legends/LICENSE.txt
 - _internal/webview2/MicrosoftEdgeWebview2Setup.exe：微软的 Microsoft Edge WebView2 安装程序，按微软的许可随 Evo 分发。

@@ -26,7 +26,7 @@ PLATFORMS = json.loads((CONFIG_DIR / "watch.json").read_text(encoding="utf-8"))[
 SIZE = (460, 780)       # 小窗口的大小（斗鱼的登录页是手机版的）
 SETTLE = 1.5            # 秒：看到登录好了以后再等一下，让平台把剩下的 Cookie 写完
 POLL = 1.0              # 秒：多久看一次
-BLANK = "<!doctype html><meta charset='utf-8'><body style='margin:0;background:#0D0F13'></body>"
+BLANK = "<!doctype html><meta charset='utf-8'><body style='margin:0;background:#0A0B0D'></body>"
 _open = {}              # 平台 → 开着的登录窗口（一个平台一次只开一个）
 _lock = threading.Lock()
 
@@ -198,7 +198,7 @@ def open_login(main, platform, token):
                 pass
             return True
         window = webview.create_window(f"登录{cfg['name']} · Evo", html=BLANK, width=SIZE[0], height=SIZE[1],
-                                       min_size=(360, 560), background_color="#0D0F13")
+                                       min_size=(360, 560), background_color="#0A0B0D")
         _open[platform] = window
     closed = threading.Event()
     window.events.closed += lambda: closed.set()

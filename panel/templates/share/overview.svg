@@ -9,26 +9,25 @@
 .range-rp .num { font-size: 22px; font-weight: 700; margin-left: 6px; }
 .chart { position: relative; flex: 1; min-width: 0; }
 .chart svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
-.chart-line { fill: none; stroke: #FF5A5A; stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.chart-area { fill: #FF5A5A; fill-opacity: 0.1; stroke: none; }
-.chart-target { stroke: #4C9AFF; stroke-width: 1.5; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; }
-.chart-mark { position: absolute; left: 0; transform: translateY(-115%); font-size: 11px; color: #4C9AFF; background: #0D0F13; padding-right: 4px; line-height: 1.3; }
-.chart-dot { position: absolute; right: -5px; width: 10px; height: 10px; margin-top: -5px; border-radius: 50%; background: #FF5A5A; }
-.chart-empty { display: flex; align-items: center; justify-content: center; height: 100%; border: 1px dashed #262C38; border-radius: 8px; color: #9AA3B2; font-size: 13px; }
+.chart-line { fill: none; stroke: #6B98F2; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.chart-target { stroke: #636466; stroke-width: 1; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; }
+.chart-mark { position: absolute; left: 0; transform: translateY(-115%); font-size: 13px; color: #B1B1B2; background: #0A0B0D; padding-right: 4px; line-height: 1.3; }
+.chart-dot { position: absolute; right: -4px; width: 8px; height: 8px; margin-top: -4px; background: #6B98F2; }
+.chart-empty { display: flex; align-items: center; justify-content: center; height: 100%; background: #16181D; color: #B1B1B2; font-size: 13px; }
 .tiles .tile { padding: 9px 12px 8px; }
 .tiles .num { font-size: 22px; }
-.tiles .accent { color: #FF5A5A; }
+.tiles .accent { color: #6B98F2; }
 .legend-head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
-.legend-key { display: flex; gap: 12px; margin-left: auto; color: #9AA3B2; font-size: 12px; }
+.legend-key { display: flex; gap: 12px; margin-left: auto; color: #B1B1B2; font-size: 13px; }
 .legend-key span { display: flex; align-items: center; gap: 5px; }
-.legend-key i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.legend-key i { width: 8px; height: 8px; display: inline-block; }
 .legend-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 28px; }
 .legend-line { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; white-space: nowrap; }
-.legend-line .label { margin-left: auto; font-size: 12px; }
-.legend-line .label .num { color: #ECEEF2; font-size: 13px; }
-.other { color: #9AA3B2; }
-.bar { display: flex; height: 8px; border-radius: 999px; background: #222733; overflow: hidden; }
-.seg-p1 { background: #FF5A5A; } .seg-p2 { background: #B07CFF; } .seg-p3 { background: #4C9AFF; } .seg-p4 { background: #E6E9EE; }
+.legend-line .label { margin-left: auto; }
+.legend-line .label .num { color: #FFFFFF; }
+.other { color: #B1B1B2; }
+.bar { display: flex; height: 6px; background: #313234; overflow: hidden; }
+.seg-p1 { background: #6B98F2; } .seg-p2 { background: #0F47C4; } .seg-p3 { background: #636466; } .seg-p4 { background: #313234; }
 {% endblock %}
 {% block content %}
 <div class="head">
@@ -58,7 +57,6 @@
       {% if card.chart %}
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ card.chart.w }} {{ card.chart.h }}" preserveAspectRatio="none">
         {% for l in card.chart.lines %}<line class="chart-target" x1="0" x2="{{ card.chart.w }}" y1="{{ l.y }}" y2="{{ l.y }}"/>{% endfor %}
-        <polygon class="chart-area" points="{{ card.chart.area }}"/>
         <polyline class="chart-line" points="{{ card.chart.line }}"/>
       </svg>
       {% for l in card.chart.lines %}<span class="chart-mark" style="top: {{ l.top }}%;">{{ l.name }}</span>{% endfor %}

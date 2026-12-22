@@ -210,9 +210,9 @@ def checks():
         section is not None and "收支公示" in section.group(0) and "正在读取…" in section.group(0)
         and 'aria-busy="true"' in section.group(0) and "/settings/finance" in page)
     css = panel_css()
-    out["样式：收入用 --good、支出用 --bad"] = (
+    out["样式：收入用 --good（蓝），支出是灰字（花钱不是出错，不用 --bad）"] = (
         re.search(r"\.finance-in \{ color: var\(--good\); \}", css) is not None
-        and re.search(r"\.finance-out \{ color: var\(--bad\); \}", css) is not None)
+        and re.search(r"\.finance-out \{ color: var\(--muted\); \}", css) is not None)
     script = client.get("/static/finance_water.js")
     water = script.get_data(as_text=True)
     script.close()

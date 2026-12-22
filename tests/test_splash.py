@@ -3,7 +3,8 @@
 - 颜色、标题栏的尺寸和面板的样式表（style.css）一样：网页换上来时标题栏不跳
 - 主题：面板选的深色 / 浅色照用；跟随系统、没记过时看 Windows 的深浅色
 - 位置：图标、字、加载条在标题栏下面居中，按 Windows 的缩放比例放大；加载条走动的那一段不出条
-- 那行字：assets/splash/ 里的小字体文件真的有 TAGLINE 里的每个字（缺字会画成方框）
+- 那行字：写的是"APEX 爱好家"，字体里真的有每个字（缺字会画成方框）；电脑上没有雅黑时不画这行字，也不出错
+- E 标和网页里的（_logo.html）是同样的形状
 - 真的用 WinForms 画一张（不显示窗口）：标题栏、图标、加载条都画上了；拿掉以后控件也没了
 - 自定义标题栏的 WinForms 窗体在显示前就有可用的系统最小化命令
 - 窗口记主题：只记认得的值，没变就不写 settings.json；网页画好、换主题时会调
@@ -22,14 +23,15 @@ from unittest import mock
 from fake_game import ROOT, report  # 要在项目代码之前导入（设置临时数据文件夹）
 from _bootstrap import panel_css
 
-from PIL import Image, ImageChops, ImageFont  # noqa: E402
+from PIL import Image, ImageChops  # noqa: E402
 
 import app_window  # noqa: E402
 import splash  # noqa: E402
 
 CSS = panel_css()
 BASE = (ROOT / "panel" / "templates" / "base.html").read_text(encoding="utf-8")
-CSS_NAMES = {"bg": "--bg", "titlebar": "--titlebar-bg", "border": "--border", "muted": "--muted", "track": "--nav-on-bg"}
+LOGO = (ROOT / "panel" / "templates" / "_logo.html").read_text(encoding="utf-8")
+CSS_NAMES = {"bg": "--bg", "border": "--border", "text": "--text", "muted": "--muted", "accent": "--accent"}
 
 
 def css_block(selector):
@@ -38,23 +40,37 @@ def css_block(selector):
 
 
 def css_var(block, name):
-    return re.search(rf"{re.escape(name)}:\s*(#[0-9A-Fa-f]{{6}})", block).group(1).upper()
+    """这个变量的颜色；半透明的（rgba）换算成叠在 --bg 上以后的颜色。"""
+    value = re.search(rf"(?<![\w-]){re.escape(name)}:\s*(#[0-9A-Fa-f]{{6}}|rgba\([^)]*\))", block).group(1)
+    if value.startswith("#"):
+        return value.upper()
+    *rgb, alpha = [float(v) for v in value[5:-1].split(",")]
+    bg = css_var(block, "--bg")
+    under = [int(bg[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02X%02X%02X" % tuple(round(u + alpha * (c - u)) for c, u in zip(rgb, under))
 
 
 def style_checks():
     blocks = {"dark": css_block(':root, [data-theme="dark"]'), "light": css_block('[data-theme="light"]')}
     same = all(splash.THEMES[theme][key].upper() == css_var(blocks[theme], name)
                for theme in blocks for key, name in CSS_NAMES.items())
+    same_bar = "--titlebar-bg: var(--bg);" in CSS and all(c["titlebar"] == c["bg"] for c in splash.THEMES.values())
     titlebar = re.search(r"\.titlebar \{[^}]*height: (\d+)px", CSS).group(1)
     button = re.search(r"\.win-btn \{[^}]*width: (\d+)px", CSS).group(1)
     pad = re.search(r"\.titlebar-drag \{[^}]*gap: (\d+)px; padding-left: (\d+)px", CSS).groups()
-    name = re.search(r"\.titlebar-name \{[^}]*font-size: (\d+)px; letter-spacing: (\d+)px", CSS).groups()
+    size, spacing = re.search(r"\.titlebar-name \{[^}]*font-size: (\d+)px; letter-spacing: ([\d.]+)em", CSS).groups()
+    mark = re.search(r"\.e-mark \{[^}]*height: (\d+)px", CSS).group(1)
+    paths = re.findall(r' d="M([\d. L]+)Z"', LOGO)
+    shapes = [[tuple(int(v) for v in point.split()) for point in path.split("L")] for path in paths]
     return {
-        "两个主题的颜色和 style.css 一样（底色、标题栏、边框、灰字、加载条的底）": same,
-        "标题栏高度、按钮宽度、图标和字的间距、EVO 的字号和字间距和 style.css 一样":
-        (int(titlebar), int(button), int(pad[0]), int(pad[1]), int(name[0]), int(name[1]))
-        == (splash.TITLEBAR_H, splash.WIN_BTN_W, splash.TITLE_GAP, splash.TITLE_PAD,
+        "两个主题的颜色和 style.css 一样（底色、标题栏、边框、字、灰字、蓝色）": same and same_bar,
+        "标题栏高度、按钮宽度、E 标的高、E 标和字的间距、字号和字间距和 style.css 一样":
+        (int(titlebar), int(button), int(pad[0]), int(pad[1]), int(mark), int(size), float(spacing) * int(size))
+        == (splash.TITLEBAR_H, splash.WIN_BTN_W, splash.TITLE_GAP, splash.TITLE_PAD, splash.TITLE_ICON,
             splash.TITLE_FONT[1], splash.TITLE_FONT[2]),
+        "标题栏写的字和网页里的一样": f">{splash.TITLE}<" in BASE,
+        "E 标和网页里的（_logo.html）形状一样": shapes == [splash.MARK_BODY, splash.MARK_TOP]
+        and 'viewBox="%d %d %d %d"' % splash.MARK_BOX in LOGO,
     }
 
 
@@ -72,13 +88,13 @@ def theme_checks():
 
 
 def layout_checks():
-    sizes = {"icon": 48, "tagline": (90, 14)}
+    sizes = {"icon": (48, 48), "tagline": (90, 14)}
     at = splash.layout(1280, 860, 1.0, sizes)
     ix, iy = at["icon"]
     tx, ty = at["tagline"]
     bx, by, bw, bh = at["bar"]
     group_top, group_bottom = iy, by + bh
-    hi = splash.layout(1600, 1075, 1.25, {"icon": 60, "tagline": (112, 18)})
+    hi = splash.layout(1600, 1075, 1.25, {"icon": (60, 60), "tagline": (112, 18)})
     segs = [splash.bar_segment(t / 100, 56) for t in range(0, 300)]
     shown = [s for s in segs if s]
     return {
@@ -114,24 +130,29 @@ def has_glyph(font, ch):
 
 
 def font_checks():
-    present = all(has_glyph(ImageFont.truetype(str(splash.FONT_DIR / f), 40), ch)
-                  for text, f, _, _ in splash.TAGLINE for ch in text)
-    detects_missing = not has_glyph(ImageFont.truetype(str(splash.FONT_DIR / splash.TAGLINE[0][1]), 40), "Q")
-    small = sum((splash.FONT_DIR / f).stat().st_size for _, f, _, _ in splash.TAGLINE)
-    img = splash.text_image([(t, splash.FONT_DIR / f, z, s) for t, f, z, s in splash.TAGLINE], 1.0, "#9AA3B2",
-                            splash.TAGLINE_GAP)
-    img2 = splash.text_image([(t, splash.FONT_DIR / f, z, s) for t, f, z, s in splash.TAGLINE], 2.0, "#9AA3B2",
-                             splash.TAGLINE_GAP)
-    font, size, spacing = splash.TITLE_FONT
-    title = splash.text_image([("EVO", font, size, spacing)], 1.0, "#9AA3B2")
+    title = splash.text_image([(splash.TITLE, *splash.TITLE_FONT)], 1.0, "#FFFFFF")
+    mark = splash.mark_image(72, "#FFFFFF", "#6B98F2")
+    with mock.patch.object(splash, "TAGLINE", [("APEX", splash.LATIN, 20, 1), ("爱好家", (Path("没有这个.ttc"), 1), 20, 2)]):
+        none = splash.tagline_image(1.0, "#FFFFFF")
+    out = {
+        "那行字写的是\"APEX 爱好家\"": [part[0] for part in splash.TAGLINE] == ["APEX", "爱好家"],
+        "电脑上没有雅黑：不画那行字，也不出错": none.size == (1, 1) and none.getchannel("A").getbbox() is None,
+        "标题栏的 EVO TRACKER 用面板的 Chakra Petch 画得出来": title.getchannel("A").getbbox() is not None,
+        "E 标：72 高、宽窄按比例，竖笔是字的颜色、上横是蓝色、右下角空着": mark.size == (68, 72)
+        and mark.getpixel((6, 40)) == (255, 255, 255, 255) and mark.getpixel((36, 6)) == (0x6B, 0x98, 0xF2, 255)
+        and mark.getpixel((66, 70))[3] == 0,
+    }
+    if not splash.CJK[0].is_file():
+        print("  ⏭ 跳过：这台电脑没有微软雅黑，那行字画得对不对没查")
+        return out
+    img, img2 = splash.tagline_image(1.0, "#B1B1B2"), splash.tagline_image(2.0, "#B1B1B2")
     return {
-        "那行字的每个字字体里都有（不会画成方框）": present,
-        "（检查本身有效：字体里没有的字认得出来）": detects_missing,
-        "字体文件很小（只含用到的几个字）": small < 20_000,
-        "许可证在旁边": (splash.FONT_DIR / "OFL.txt").is_file(),
+        **out,
+        "那行字的每个字字体里都有（不会画成方框）": all(
+            has_glyph(splash.load_font(file, 40), ch) for text, file, _, _ in splash.TAGLINE for ch in text),
+        "（检查本身有效：字体里没有的字认得出来）": not has_glyph(splash.load_font(splash.LATIN, 40), "爱"),
         "那行字画出来了：透明底、有字，200% 时大约两倍大": img.getchannel("A").getbbox() is not None
         and img.getpixel((0, 0))[3] == 0 and 1.8 < img2.width / img.width < 2.2,
-        "标题栏的 EVO 用面板的 Chakra Petch 画得出来": title.getchannel("A").getbbox() is not None,
     }
 
 
@@ -176,12 +197,12 @@ def draw_checks():
             c = bmp.GetPixel(x, y)
             return "#%02X%02X%02X" % (c.R, c.G, c.B)
 
-        at = splash.layout(1280, 860, 1.0, {"icon": sp.images["icon"].Width,
-                                            "tagline": (sp.images["tagline"].Width, sp.images["tagline"].Height)})
+        at = splash.layout(1280, 860, 1.0, {name: (sp.images[name].Width, sp.images[name].Height)
+                                            for name in ("icon", "tagline")})
         bx, by, bw, _ = at["bar"]
         result["px"] = {
             "titlebar": px(600, 10), "border": px(600, at["titlebar"] - 1), "bg": px(100, 400),
-            "icon": px(at["icon"][0] + sp.images["icon"].Width // 2, at["icon"][1] + sp.images["icon"].Height // 2), "track": px(bx + bw - 1, by),
+            "icon": px(at["icon"][0] + 6, at["icon"][1] + 40), "track": px(bx + bw - 1, by),
             "close": [px(1280 - 23 + d, 17 + d) for d in range(-3, 4)],
         }
         sp._remove_now()
@@ -215,8 +236,8 @@ def draw_checks():
         "别人改扩展样式时不插手": result["扩展样式不动"],
         "盖在窗口上（拿掉以前是窗口里唯一的控件）": result["盖上了"],
         "标题栏、下边框、底色的颜色对": (p["titlebar"], p["border"], p["bg"]) == (c["titlebar"], c["border"], c["bg"]),
-        "中间画了图标（不是底色）": p["icon"] != c["bg"],
-        "画了加载条的底": p["track"] == c["track"],
+        "中间画了 E 标（竖笔是字的颜色）": p["icon"] == c["text"],
+        "画了加载条的底": p["track"] == c["border"],
         "右上角画了关闭的叉": any(v != c["titlebar"] for v in p["close"]),
         "拿掉以后控件也没了": result["拿掉了"],
     }
